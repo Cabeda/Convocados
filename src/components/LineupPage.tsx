@@ -17,6 +17,7 @@ import { ApiError, apiRequest } from "~/lib/api/client";
 import { deriveEventPermissions } from "~/lib/eventView";
 import { isGameEnded } from "~/lib/gameStatus";
 import { splitRoster } from "~/lib/rosterCapacity";
+import { suggestBalancedSwap } from "~/lib/rotationSuggestion";
 
 type OrderTarget = { by: number } | { to: number };
 type OrderOp =
@@ -71,6 +72,9 @@ export default function LineupPage({ eventId }: { eventId: string }) {
   const [askingReset, setAskingReset] = useState(false);
   /** An earlier order offered back for a minute after a reset or a swap. */
   const [orderUndo, setOrderUndo] = useState<{ ids: string[]; message: string } | null>(null);
+  // A same-position pair is still a same-position pair after it is swapped, so remember the last
+  // applied pair (per roster shape) to avoid offering the same substitution back immediately.
+  const [appliedSuggestion, setAppliedSuggestion] = useState<{ roster: string; pair: string } | null>(null);
   // Bumped on every order or roster change so a swap/reset that resolves late cannot install a stale Undo.
   const orderUndoVersionRef = useRef(0);
   // The last order the server confirmed; queued intents apply to it so a failed write cannot leak into the next.
@@ -265,6 +269,27 @@ export default function LineupPage({ eventId }: { eventId: string }) {
     return () => clearTimeout(id);
   }, [orderUndo]);
 
+  // The roster signature is order-independent: applying a substitution swaps two rows but does
+  // not change who is on the list or which position each person plays. Adding/removing a player
+  // or editing a position changes it, which makes a fresh suggestion available again.
+  const suggestionRosterKey = (event?.players ?? [])
+    .map((p) => `${p.id}:${p.position ?? ""}`)
+    .sort()
+    .join("|");
+  const rawSuggestion = event
+    ? suggestBalancedSwap(event.players, event.maxPlayers, !!event.positionsEnabled)
+    : null;
+  const suggestionKey = rawSuggestion ? [rawSuggestion.outId, rawSuggestion.inId].sort().join(":") : "";
+  const suggestion = appliedSuggestion
+    && appliedSuggestion.roster === suggestionRosterKey
+    && appliedSuggestion.pair === suggestionKey
+    ? null
+    : rawSuggestion;
+  const applySuggestion = (outId: string, inId: string) => {
+    setAppliedSuggestion({ roster: suggestionRosterKey, pair: [outId, inId].sort().join(":") });
+    swap(outId, inId);
+  };
+
   const setPosition = (name: string, position: string | null) =>
     send(() => apiRequest("PATCH /api/events/{id}/players", { params: { id: eventId }, body: { name, position } }));
 
@@ -332,7 +357,8 @@ export default function LineupPage({ eventId }: { eventId: string }) {
       <>
         <ManageLineup
           players={event.players} maxPlayers={event.maxPlayers} positionsEnabled={!!event.positionsEnabled}
-          onMove={move} onSwap={swap} onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
+          onMove={move} onSwap={swap} suggestion={suggestion} onApplySuggestion={applySuggestion}
+          onResetOrder={() => setAskingReset(true)} onSetPosition={setPosition}
           onRemove={ask} error={error ?? removal.error} onDismissError={() => { setError(null); removal.clearError(); }}
         />
         {removal.undo && <UndoToast message={t("undoRemoveDesc", { name: removal.undo.name })} onUndo={() => void undoRemoval()} onDismiss={removal.dismissUndo} />}
