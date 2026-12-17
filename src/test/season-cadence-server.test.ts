@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { ensureCadenceSeasons, notifyUpcomingSeasons, runSeasonCadenceSweep } from "~/lib/seasonCadence.server";
+import { CURRENT_RULE_VERSION } from "~/lib/leaderboard";
 
 const NOW = new Date("2026-11-15T12:00:00Z");
 
@@ -70,7 +71,8 @@ describe("ensureCadenceSeasons", () => {
     });
     expect(seasons.map((season) => season.name)).toEqual(["2026 Q4", "2027 Q1"]);
     expect(seasons.every((season) => season.status === "registration")).toBe(true);
-    expect(seasons.every((season) => season.ruleVersion === "season-v2")).toBe(true);
+    expect(seasons.every((season) => season.ruleVersion === CURRENT_RULE_VERSION)).toBe(true);
+    expect(CURRENT_RULE_VERSION).toBe("season-v3");
     expect(seasons[0].registrationOpensAt.toISOString()).toBe("2026-10-01T00:00:00.000Z");
     expect(seasons[0].registrationClosesAt.toISOString()).toBe("2026-12-31T00:00:00.000Z");
   });

@@ -62,6 +62,14 @@ describe("stakesPreview — scoring helpers", () => {
     expect(crewPoints([], "season-v2")).toBe(0);
   });
 
+  it("sums the scaled window at full and half weight under season-v3", () => {
+    const eight = [3, 3, 3, 3, 3, 3, 3, 3];
+    expect(crewPoints(eight, "season-v3", 4)).toBeCloseTo(10.5, 5);
+    expect(crewPoints(eight, "season-v3", 8)).toBeCloseTo(21, 5);
+    expect(crewPoints(Array.from({ length: 52 }, () => 3), "season-v3", 52)).toBeCloseTo(136.5, 5);
+    expect(crewPoints(eight, "season-v3", null)).toBeCloseTo(21, 5);
+  });
+
   it("maps Crews per participant and omits non-participants and free agents", () => {
     const map = crewMapFromLineup([
       { name: "Ana", side: "teamOne", crewId: "c1", crewName: "Sharks", participant: true },
@@ -341,6 +349,16 @@ describe("stakesPreview — Crew standings movement", () => {
     const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v2" }));
     expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(1);
     expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(2);
+  });
+
+  it("ranks by the scaled total under season-v3 and keeps the all-games tie-break", () => {
+    const crews = [
+      { crewId: "a", name: "A", scores: [3, 3, 3, 3, 3, 3, 0, 0] }, // 18, all-games 18
+      { crewId: "b", name: "B", scores: [3, 3, 3, 3, 3, 2, 1, 1] }, // 18, all-games 19
+    ];
+    const [scenario] = projectStakes(input({ crews, ruleVersion: "season-v3", expectedGames: 8 }));
+    expect(scenario.crews.find((crew) => crew.crewId === "a")!.positionBefore).toBe(2);
+    expect(scenario.crews.find((crew) => crew.crewId === "b")!.positionBefore).toBe(1);
   });
 
   it("shows a Crew passing another when the projected round score lifts its best six", () => {

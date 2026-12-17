@@ -70,7 +70,7 @@ Crew membership is independent of **Game** participation and match-team assignme
 _Avoid_: Team (the side fielded in one Game), squad (implies a fixed lineup)
 
 ## Season Round
-One of the first eight eligible **Games** after a Season becomes active. An eligible Game is played, non-friendly, and has two immutable match-team lineups. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the active Season sequence; a later eligible Game takes its place.
+An eligible **Game** inside a **Season**'s competitive window: played, non-friendly, and with two immutable match-team lineups. The window is the Season's day-granular period, not a fixed count of Games — a long Season can hold far more than eight Rounds and a short one fewer. Cancelling a Game, marking it Friendly, or removing its usable lineups removes it from the sequence; a later eligible Game takes its place. Whether a Round reaches the standings depends on the Season's rule: v1/v2 use the pilot's eight-Round window, new Seasons scale it to their frozen expected Games.
 _Avoid_: fixture (Games are not scheduled specifically for the Season), matchday
 
 ## Season Contribution
@@ -78,7 +78,7 @@ The 3, 1, or 0 points earned by a confirmed **Crew** member for a win, draw, or 
 _Avoid_: Skill Rating points, individual Season score
 
 ## Crew Round Score
-The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing totals its best six Crew Round Scores from the eight-round Season.
+The arithmetic mean of all Season Contributions earned by one **Crew** in a **Season Round**, or zero when no member contributes. A Crew's standing totals the full-weight part of its scoring window (the best six Scores in v1/v2; three quarters of the Season's expected Games in v3) and credits the next slice at half under v2/v3. Ties break on the total across every represented Round, including the ones outside the window.
 _Avoid_: team score (the Game's goals or sets), Crew Rank
 
 ## Skill Rating

@@ -367,6 +367,33 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ played: 2, points: 6 });
   });
 
+  it("passes the Season's expected Games to season-v3 Crew scoring", async () => {
+    const event = await prisma.event.create({ data: { title: "Scaled", location: "Pitch", dateTime: new Date("2026-02-01") } });
+    const alice = await prisma.user.create({ data: { id: "scaled-alice", name: "Alice", email: "scaled-alice@test.com" } });
+    const player = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id, name: "Scaled League", status: "active",
+        registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-01-31"),
+        ruleVersion: "season-v3", expectedGames: 8,
+      },
+    });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: player.id, userId: alice.id, crewId: red.id, joinedAt: new Date("2025-12-01") } });
+    const snapshot = JSON.stringify([{ team: "A", players: [{ name: "Alice" }] }, { team: "B", players: [{ name: "X" }] }]);
+    await prisma.gameHistory.createMany({
+      data: Array.from({ length: 8 }, (_, i) => ({
+        eventId: event.id, dateTime: new Date(Date.UTC(2026, 0, 1 + i)), status: "played",
+        scoreOne: 1, scoreTwo: 0, teamOneName: "A", teamTwoName: "B", teamsSnapshot: snapshot,
+      })),
+    });
+
+    const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+    expect(body.ruleVersion).toBe("season-v3");
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 21, roundsCounted: 6, roundsRepresented: 8 });
+    expect(body.crews[0].gameScores.filter((entry: { credit: number }) => entry.credit === 0.5)).toHaveLength(2);
+  });
+
   describe("Season goals, assists, MVP awards and per-game results", () => {
     async function seedSeasonWithStats() {
       const event = await prisma.event.create({ data: { title: "Stats", location: "Pitch", dateTime: new Date("2026-02-01") } });

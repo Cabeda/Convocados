@@ -177,7 +177,9 @@ export async function computeLeaderboardPayload(
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
   const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, {
+    startsAt, endsAt, gameStats, ruleVersion, expectedGames: selectedSeason?.expectedGames,
+  });
 
   return {
     scope: {

@@ -3,6 +3,7 @@ import type { APIContext } from "astro";
 import { prisma, Prisma } from "~/lib/db.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
 import { hashPassword } from "~/lib/eventAccess";
+import { CURRENT_RULE_VERSION } from "~/lib/leaderboard";
 import { GET as listSeasons, POST as createSeason } from "~/pages/api/events/[id]/seasons/index";
 import { GET as getSeason, PATCH as patchSeason } from "~/pages/api/events/[id]/seasons/[seasonId]/index";
 import {
@@ -207,7 +208,7 @@ describe("Seasons list and create edge cases", () => {
     expect((await response.json()).season.createdByUserId).toBeUndefined();
   });
 
-  it("creates new Seasons with season-v2 and leaves existing rows on season-v1", async () => {
+  it("creates new Seasons with the current rule and leaves existing rows on season-v1", async () => {
     const event = await seedEvent();
     const legacy = await prisma.season.create({
       data: { eventId: event.id, name: "Legacy", registrationOpensAt: new Date("2026-01-01"), registrationClosesAt: new Date("2026-02-01") },
@@ -218,7 +219,8 @@ describe("Seasons list and create edge cases", () => {
     const response = await createSeason(context({ id: event.id }, "POST", { name: "New Season", ...seasonWindow() }));
 
     expect(response.status).toBe(201);
-    expect((await response.json()).season.ruleVersion).toBe("season-v2");
+    expect((await response.json()).season.ruleVersion).toBe(CURRENT_RULE_VERSION);
+    expect(CURRENT_RULE_VERSION).toBe("season-v3");
   });
 
   it("returns 404 creating a Season for a missing Event", async () => {

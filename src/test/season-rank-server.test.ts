@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import {
   computeSeasonExpectedGames,
+  computeSeasonTable,
   deriveSeasonRank,
   getSeasonRankPayload,
   getViewerGameRank,
@@ -453,5 +454,41 @@ describe("Crew standing on the viewer's cards", () => {
     await mirrorGame(event.id, history(20, ["D"], ["Z"], 1, 0));
     const standing = await getViewerRankStanding(event.id, { ...aVsC, dateTime: new Date("2026-01-20T00:00:00Z") }, "D");
     expect(standing!.crew).toMatchObject({ name: "Blue", points: 0 });
+  });
+
+  it("scales the Crew window to expectedGames for a season-v3 table", async () => {
+    const { event, season } = await seed({}, { ruleVersion: "season-v3", expectedGames: 4 });
+    await putInCrews(season.id);
+    // Ten represented rounds: nine wins by A (3) and one shared game with B (mean 1.5).
+    for (let day = 4; day <= 11; day++) {
+      await prisma.gameHistory.create({ data: { eventId: event.id, ...history(day, ["A"], ["Z"], 1, 0) } });
+    }
+    const red = (await computeSeasonTable(event.id, season.id))!.standings.crews.find((c) => c.name === "Red")!;
+    expect(red.roundsRepresented).toBe(10);
+    expect(red.roundsCounted).toBe(3);
+    expect(red.points).toBeCloseTo(10.5, 5); // three full + one half, not six full
+    expect(red.gameScores.filter((entry) => entry.credit === 0.5)).toHaveLength(1);
+
+    await prisma.season.update({ where: { id: season.id }, data: { ruleVersion: "season-v2" } });
+    const legacy = (await computeSeasonTable(event.id, season.id))!.standings.crews.find((c) => c.name === "Red")!;
+    expect(legacy.points).toBeCloseTo(21, 5); // started Season keeps the pilot window
+  });
+
+  it("replays the viewer Crew payout with the scaled window", async () => {
+    const { event, season } = await seed({}, { ruleVersion: "season-v3", expectedGames: 4 });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.updateMany({ where: { seasonId: season.id, eventPlayer: { name: "A" } }, data: { crewId: red.id } });
+    const day6 = new Date("2026-01-06T00:00:00Z");
+    for (const day of [4, 5, 6]) {
+      await prisma.gameHistory.create({ data: { eventId: event.id, ...history(day, ["A"], ["Z"], 1, 0) } });
+    }
+    const viewer = { dateTime: day6, isFriendly: false };
+    const v3 = await getViewerRankStanding(event.id, viewer, "A");
+    // Five wins, but the scaled window is four games: the fifth pays nothing.
+    expect(v3!.crew).toMatchObject({ name: "Red", points: 10.5, pointsDelta: 0 });
+
+    await prisma.season.update({ where: { id: season.id }, data: { ruleVersion: "season-v2" } });
+    const v2 = await getViewerRankStanding(event.id, viewer, "A");
+    expect(v2!.crew).toMatchObject({ points: 15, pointsDelta: 3 });
   });
 });

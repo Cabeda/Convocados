@@ -261,6 +261,33 @@ describe("getStakesPreview (server assembly)", () => {
     expect(preview!.lineup.find((p) => p.name === "Ana")!.crewId).toBeNull();
   });
 
+  it("closes the Stakes Preview at the scaled round count for a season-v3 Season", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { ruleVersion: "season-v3", expectedGames: 4 },
+    });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (let i = 0; i < 3; i++) {
+      const day = String(i + 2).padStart(2, "0");
+      await seedPlayedGame(event.id, `2026-01-${day}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+    const before = await getStakesPreview(
+      event.id, new Date("2026-02-15T18:00:00Z"), { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana",
+    );
+    expect(before!.roundsCounted).toBe(3);
+    expect(before!.roundAvailable).toBe(true);
+    expect(before!.scenarios).toHaveLength(3);
+
+    await seedPlayedGame(event.id, "2026-01-05T18:00:00Z", ["Ana"], ["Rival"]);
+    const after = await getStakesPreview(
+      event.id, new Date("2026-02-15T18:00:00Z"), { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana",
+    );
+    expect(after!.roundsCounted).toBe(4);
+    expect(after!.roundAvailable).toBe(false);
+    expect(after!.scenarios).toEqual([]);
+  });
+
   it("returns no scenarios once the Season's eight rounds are consumed", async () => {
     const { event, season } = await seedSeason();
     await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
