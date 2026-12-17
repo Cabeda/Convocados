@@ -8,7 +8,9 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
+import type { TFunction } from "~/lib/i18n";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import { SEASON_RANKINGS_REQUIRED_CODE } from "~/lib/seasonCadence";
 
 interface SeasonSummary {
   id: string;
@@ -20,6 +22,18 @@ interface SeasonSummary {
 }
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
+
+/** The rankings refusal has a stable code; the visible copy is ours, not the API's. */
+function writeErrorMessage(reason: unknown, t: TFunction): string {
+  if (reason instanceof ApiError) {
+    const payload = reason.payload;
+    if (payload && typeof payload === "object" && "code" in payload
+      && (payload as { code?: unknown }).code === SEASON_RANKINGS_REQUIRED_CODE) {
+      return t("seasonRequiresRankings");
+    }
+  }
+  return apiErrorMessage(reason, t("somethingWentWrong"));
+}
 
 /** "manual" is the UI's word for no cadence (the API's `null`). */
 const CADENCE_CHOICES = ["manual", "quarterly", "yearly", "portuguese-league"] as const;
@@ -34,6 +48,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [cadenceError, setCadenceError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [opensAt, setOpensAt] = useState("");
@@ -94,7 +109,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setLoading(true);
       loadSeasons();
     } catch (requestError) {
-      setFormError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      setFormError(writeErrorMessage(requestError, t));
     } finally {
       setCreating(false);
     }
@@ -102,7 +117,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
 
   const chooseCadence = async (choice: CadenceChoice) => {
     setSavingCadence(true);
-    setError(null);
+    setCadenceError(null);
     try {
       await apiRequest("PUT /api/events/{id}/season-cadence", {
         params: { id: eventId },
@@ -112,7 +127,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setShowForm(false);
       loadSeasons();
     } catch (requestError) {
-      setError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      // A refused pick is not a failed read: keep the card, the form and the
+      // Season lists on screen, and leave the toggle at the server's cadence.
+      setCadenceError(writeErrorMessage(requestError, t));
     } finally {
       setSavingCadence(false);
     }
@@ -200,6 +217,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
                           <ToggleButton key={choice} value={choice}>{cadenceLabel(choice)}</ToggleButton>
                         ))}
                       </ToggleButtonGroup>
+                      {cadenceError && (
+                        <Alert severity="error" onClose={() => setCadenceError(null)}>{cadenceError}</Alert>
+                      )}
                       <Typography variant="body2" color="text.secondary">{cadenceHint(cadence)}</Typography>
                     </Stack>
                   </CardContent>

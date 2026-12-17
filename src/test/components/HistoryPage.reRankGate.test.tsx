@@ -2,6 +2,7 @@
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import HistoryPage from "~/components/HistoryPage";
@@ -97,7 +98,7 @@ describe("HistoryPage — ratings load failure", () => {
     renderWithTheme(<HistoryPage eventId="evt-1" />);
 
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank One Game again/i })).not.toBeInTheDocument();
   });
 
@@ -107,7 +108,7 @@ describe("HistoryPage — ratings load failure", () => {
 
     // The card is up (history loaded), so the page settled.
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /rank Veteran again/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /manage ratings/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /rank One Game again/i })).not.toBeInTheDocument();
   });
 
@@ -125,9 +126,11 @@ describe("HistoryPage — ratings load failure", () => {
       if (u.includes("/api/events/evt-1")) return json(eventPayload);
       return json({});
     }) as unknown as typeof fetch;
+    const user = userEvent.setup();
     renderWithTheme(<HistoryPage eventId="evt-1" />);
 
     expect(await screen.findByText("Veteran")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /manage ratings/i }));
     expect(await screen.findByRole("button", { name: /rank One Game again/i })).toBeInTheDocument();
   });
 });

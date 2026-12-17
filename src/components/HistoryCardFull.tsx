@@ -488,6 +488,9 @@ export function HistoryCardFull({
 
   const [togglingFriendly, setTogglingFriendly] = useState(false);
   const [approvingElo, setApprovingElo] = useState(false);
+  // Re-ranking moved out of the player row into one card-level sheet (#2351):
+  // a per-row 44px control cost a grid track and squeezed the name on a phone.
+  const [manageRatingsOpen, setManageRatingsOpen] = useState(false);
   // Rating re-evaluation for one player (mirrors the roster's PlayerOptions flow).
   // The game count is captured when the control is opened, from the same
   // authoritative list that decided it may render — the dialog's copy must never
@@ -879,6 +882,31 @@ export function HistoryCardFull({
     mvpState,
   ]);
 
+  // The one answer to "who may be re-ranked from this card?" — the exact gate
+  // the removed per-row control used, now shared by the sheet's trigger and list.
+  // No control at all when ratings are off, in flight, or failed to load: an
+  // unknown game count must never read as "0 games" and promise a reset.
+  const rerankEligiblePlayers = useMemo(() => {
+    if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable) return [];
+    const rows = playerRowsByTeam.flatMap((team) => team.rows);
+    return rows.flatMap((row) => {
+      const rating = playerRatings.find((p) => p.name === row.name);
+      if ((rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) return [];
+      // A LINKED row is claimed by account id; an UNLINKED row (organizer-added
+      // or imported) falls back to the name, as in the roster's findSelfRosterRow.
+      const rowKey = normalizeForMatch(row.name);
+      const linkedUserId = eventPlayers?.find((p) => normalizeForMatch(p.name) === rowKey)?.userId ?? null;
+      const isSelfRow = linkedUserId
+        ? linkedUserId === viewerId
+        : rowKey === normalizeForMatch(userName ?? "");
+      if (isSelfRow) return [];
+      return [{ name: row.name, gamesPlayed: rating?.gamesPlayed ?? 0 }];
+    });
+  }, [
+    isPlayAdmin, event.eloEnabled, ratingsUnavailable,
+    playerRowsByTeam, playerRatings, eventPlayers, viewerId, userName,
+  ]);
+
   return (
     <Paper elevation={0}
       data-testid="history-card"
@@ -1268,6 +1296,42 @@ export function HistoryCardFull({
         </DialogActions>
       </Dialog>
 
+      {/* One card-level entry point for re-ranking. Keeping it here instead of in
+          every player row leaves the name readable at phone width (#2351). */}
+      <Dialog
+        open={manageRatingsOpen}
+        onClose={() => setManageRatingsOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        data-testid="manage-ratings-dialog"
+      >
+        <DialogTitle>{t("manageRatings")}</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1}>
+            {rerankEligiblePlayers.map((player) => (
+              <Button
+                key={player.name}
+                fullWidth
+                variant="outlined"
+                aria-label={t("knowPlayerRerankAction", { name: player.name })}
+                data-testid={`rerank-player-${player.name}`}
+                onClick={() => {
+                  setManageRatingsOpen(false);
+                  setRerankError(null);
+                  setRerankTarget({ name: player.name, gamesPlayed: player.gamesPlayed });
+                }}
+                sx={{ justifyContent: "flex-start", minHeight: 44, textTransform: "none" }}
+              >
+                {t("knowPlayerRerankAction", { name: player.name })}
+              </Button>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setManageRatingsOpen(false)}>{t("done")}</Button>
+        </DialogActions>
+      </Dialog>
+
       {/* Organizer-requested re-rank: the deck for this player, co-players vote too. */}
       <Dialog open={rerankFor !== null} onClose={() => setRerankFor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>{t("knowPlayerRankButton")}</DialogTitle>
@@ -1351,12 +1415,29 @@ export function HistoryCardFull({
               <Typography variant="subtitle2" fontWeight={700} textTransform="uppercase" letterSpacing={0.5} color="text.secondary">
                 {t("players")}
               </Typography>
-              {canEditTeams && teamsDirty && (
-                <Button size="small" variant="contained" disableElevation
-                  onClick={handleSaveTeams} disabled={savingTeams || duplicateNames.length > 0}
-                  sx={{ ml: "auto", borderRadius: 2, textTransform: "none", fontWeight: 600 }}>
-                  {savingTeams ? t("savingDateTime") : t("saveTeams")}
-                </Button>
+              {(rerankEligiblePlayers.length > 0 || (canEditTeams && teamsDirty)) && (
+                <Stack direction="row" spacing={1} sx={{ ml: "auto" }}>
+                  {rerankEligiblePlayers.length > 0 && (
+                    <Button
+                      size="small"
+                      variant="text"
+                      startIcon={<AssessmentIcon />}
+                      data-testid="manage-ratings"
+                      aria-label={t("manageRatings")}
+                      onClick={() => setManageRatingsOpen(true)}
+                      sx={{ borderRadius: 2, textTransform: "none", minWidth: 44, minHeight: 44 }}
+                    >
+                      {t("manageRatings")}
+                    </Button>
+                  )}
+                  {canEditTeams && teamsDirty && (
+                    <Button size="small" variant="contained" disableElevation
+                      onClick={handleSaveTeams} disabled={savingTeams || duplicateNames.length > 0}
+                      sx={{ borderRadius: 2, textTransform: "none", fontWeight: 600 }}>
+                      {savingTeams ? t("savingDateTime") : t("saveTeams")}
+                    </Button>
+                  )}
+                </Stack>
               )}
             </Stack>
 
@@ -1425,10 +1506,11 @@ export function HistoryCardFull({
                           onDragStart={canEditTeams ? () => handleDragStart(row.name, teamIdx) : undefined}
                           sx={{
                             display: "grid",
-                            gridTemplateColumns: "1fr auto auto auto auto auto auto",
+                            gridTemplateColumns: "1fr auto auto auto auto auto",
                             alignItems: "center",
-                            // Seven tracks on a phone leave the name little room; the
-                            // narrowest gap gives it back until the row wraps at sm.
+                            // Six tracks: the 44px re-rank button and its gap now
+                            // belong to the name at phone width (#2351). Chip/crown
+                            // alignment is otherwise unchanged.
                             columnGap: { xs: 0.5, sm: 1 },
                             rowGap: 0,
                             py: 0.25, px: 1, borderRadius: 1.5,
@@ -1478,40 +1560,6 @@ export function HistoryCardFull({
                           ) : (
                             <Box /> /* keep grid alignment */
                           )}
-
-                          {/* Trigger this player's rating evaluation (managers, early career only — same gate as the roster).
-                              Held when ratings are off (403), when the list failed to load (no count is known,
-                              so "0 games" would promise a reset the server may not do), and on the manager's
-                              own row (the reset deletes their votes, then the deck cannot offer them a comparison). */}
-                          {(() => {
-                            const rating = playerRatings.find((p) => p.name === row.name);
-                            // Same rule as the roster's findSelfRosterRow: a LINKED row is
-                            // claimed by account id; an UNLINKED row (an organizer-added or
-                            // imported name) falls back to the name. A snapshot row keeps the
-                            // name it was played under, so the two can disagree.
-                            const rowKey = normalizeForMatch(row.name);
-                            const linkedUserId = eventPlayers?.find((p) => normalizeForMatch(p.name) === rowKey)?.userId ?? null;
-                            const isSelfRow = linkedUserId
-                              ? linkedUserId === viewerId
-                              : rowKey === normalizeForMatch(userName ?? "");
-                            if (!isPlayAdmin || !event.eloEnabled || ratingsUnavailable || isSelfRow
-                              || (rating?.gamesPlayed ?? 0) > RE_RERANK_MAX_GAMES) {
-                              return <Box />; /* keep grid alignment */
-                            }
-                            const games = rating?.gamesPlayed ?? 0;
-                            return (
-                              <Tooltip title={t("knowPlayerRerankAction", { name: row.name })}>
-                                <IconButton
-                                  aria-label={t("knowPlayerRerankAction", { name: row.name })}
-                                  data-testid={`rerank-player-${row.name}`}
-                                  onClick={() => setRerankTarget({ name: row.name, gamesPlayed: games })}
-                                  sx={{ width: 44, height: 44, p: 0 }}
-                                >
-                                  <AssessmentIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
-                            );
-                          })()}
 
                           {/* Payment chip */}
                           {row.paid && row.amount !== null ? (
