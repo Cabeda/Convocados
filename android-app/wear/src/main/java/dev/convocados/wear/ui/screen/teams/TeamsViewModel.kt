@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.wear.data.api.ApiException
 import dev.convocados.wear.data.api.StakesPreview
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.data.local.CheckInStore
 import dev.convocados.wear.data.repository.WearGameRepository
@@ -33,6 +34,8 @@ data class TeamsUiState(
     val isSaving: Boolean = false,
     val saved: Boolean = false,
     val isReadOnly: Boolean = false, // true when showing snapshot from active game
+    /** Each side's win chance from the event payload; null until drawn, gated off, or mid-move. */
+    val teamBalance: TeamBalance? = null,
     val error: String? = null,
     val stakes: StakesPreview? = null,
     val stakesScenario: Int = 0,
@@ -111,7 +114,7 @@ class TeamsViewModel @Inject constructor(
         val teams = try {
             json.decodeFromString<List<SnapshotTeam>>(snapshot)
         } catch (_: Exception) {
-            _uiState.update { it.copy(isLoading = false, isReadOnly = true) }
+            _uiState.update { it.copy(isLoading = false, isReadOnly = true, teamBalance = null) }
             return
         }
 
@@ -130,6 +133,8 @@ class TeamsViewModel @Inject constructor(
                 } ?: emptyList(),
                 unassigned = emptyList(),
                 bench = emptyList(),
+                // The balance belongs to the live draw, not to a played snapshot.
+                teamBalance = null,
                 isLoading = false,
                 isReadOnly = true,
             )
@@ -165,6 +170,9 @@ class TeamsViewModel @Inject constructor(
                     }
                 }
             }
+            // Balance comes from the event payload, where the server applies the
+            // same gate as web and phone — including organizer visibility.
+            loadTeamBalance()
         }
     }
 
@@ -175,6 +183,8 @@ class TeamsViewModel @Inject constructor(
             teamOnePlayers = (current.teamOnePlayers + player.copy(teamAssignment = "teamOne")).sortedBy { it.order },
             unassigned = current.unassigned.filter { it.id != player.id },
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
+            // The percent describes the old lineup; hide it until the server confirms.
+            teamBalance = null,
             isSaving = true,
             error = null,
         )
@@ -189,6 +199,7 @@ class TeamsViewModel @Inject constructor(
             teamTwoPlayers = (current.teamTwoPlayers + player.copy(teamAssignment = "teamTwo")).sortedBy { it.order },
             unassigned = current.unassigned.filter { it.id != player.id },
             teamOnePlayers = current.teamOnePlayers.filter { it.id != player.id },
+            teamBalance = null,
             isSaving = true,
             error = null,
         )
@@ -203,6 +214,7 @@ class TeamsViewModel @Inject constructor(
             unassigned = (current.unassigned + player.copy(teamAssignment = "unassigned")).sortedBy { it.order },
             teamOnePlayers = current.teamOnePlayers.filter { it.id != player.id },
             teamTwoPlayers = current.teamTwoPlayers.filter { it.id != player.id },
+            teamBalance = null,
             isSaving = true,
             error = null,
         )
@@ -334,6 +346,7 @@ class TeamsViewModel @Inject constructor(
             swapMode = false,
             swapFirstId = null,
             lastSwap = if (clearUndo) null else SwapPair(first.id, second.id),
+            teamBalance = null,
             isSaving = true,
             error = null,
         )
@@ -346,6 +359,28 @@ class TeamsViewModel @Inject constructor(
     }
 
     private var stakesJob: Job? = null
+
+    /**
+     * Monotonic stamp for balance reads. A roster mutation and each fetch start
+     * bump it, so a slower GET computed against an older lineup cannot overwrite
+     * a fresher one — the load-time GET can finish after the post-move GET.
+     */
+    private var balanceGeneration = 0
+
+    /** Read the server's win chance, applying it only while it is the newest roster state. */
+    private fun loadTeamBalance() {
+        val generation = ++balanceGeneration
+        viewModelScope.launch {
+            repository.fetchTeamBalance(eventId)
+                .onSuccess { balance ->
+                    if (generation == balanceGeneration) _uiState.update { it.copy(teamBalance = balance) }
+                }
+                .onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (generation == balanceGeneration) _uiState.update { it.copy(teamBalance = null) }
+                }
+        }
+    }
 
     fun loadStakes(eventId: String, teamOne: List<String>, teamTwo: List<String>) {
         stakesJob?.cancel()
@@ -369,9 +404,17 @@ class TeamsViewModel @Inject constructor(
     }
 
     private fun syncRoster(teamOneIds: List<String>, teamTwoIds: List<String>, keepUndo: Boolean = false) {
+        // The optimistic clear above invalidates any balance GET already in flight;
+        // without this, a slow load-time response could reintroduce the old percent.
+        balanceGeneration++
         viewModelScope.launch {
             val result = repository.updateTeams(eventId, teamOneIds, teamTwoIds)
             ScoreSyncWorker.enqueueOneTime(workManager)
+            if (result.isSuccess) {
+                // Only trust the balance once the server confirms the new lineup.
+                // A failed or offline move leaves it hidden, never stale.
+                loadTeamBalance()
+            }
             _uiState.update {
                 it.copy(
                     isSaving = false,

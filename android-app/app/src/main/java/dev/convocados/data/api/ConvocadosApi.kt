@@ -60,6 +60,10 @@ class ConvocadosApi @Inject constructor(private val client: ApiClient) {
             CreateSeasonRequest(name = name, registrationOpensAt = opensAt, registrationClosesAt = closesAt),
         )
 
+    /** ADR 0059: pick the Season calendar. `cadence == null` turns it off (manual). */
+    suspend fun setSeasonCadence(eventId: String, cadence: String?): SeasonCadenceResponse =
+        client.put("/api/events/$eventId/season-cadence", SetSeasonCadenceRequest(cadence = cadence))
+
     suspend fun fetchSeasonRank(eventId: String, seasonId: String): SeasonRankPayload =
         client.get("/api/events/$eventId/seasons/$seasonId/rank")
 

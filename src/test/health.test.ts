@@ -708,6 +708,12 @@ describe("notification dead-letter visibility (#1775)", () => {
     for (const retryCount of retries) await seedJob(retryCount);
     // A retry must write a row it never wrote, and not duplicate one it did (#1775).
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 0 });
+    // A failed send parks the row for its backoff; age it to the retry time
+    // instead of waiting in real time (#2281).
+    await prisma.notificationJob.updateMany({
+      where: { eventId: EVENT_ID, failedAt: null },
+      data: { claimedAt: new Date(Date.now() - 1000) },
+    });
     await expect(drainNotificationQueue()).resolves.toEqual({ delivered: 0, deadLettered: 1 });
     const inbox = await prisma.inAppNotification.findMany({ where: { userId: USER_ID, eventId: EVENT_ID } });
     expect(inbox.map((n) => n.type)).toEqual(["player_joined"]);
