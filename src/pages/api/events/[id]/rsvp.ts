@@ -9,6 +9,7 @@ import { enqueueRsvpAnswerNotification } from "~/lib/rsvp-notifications.server";
 import { logEvent } from "~/lib/eventLog.server";
 import { isCurrentGameCancelled } from "~/lib/currentGame.server";
 import { IDEMPOTENCY_HEADER, getCachedResponse, makeCacheKey, hasConflictingEntry, storeCachedResponse } from "~/lib/idempotency";
+import { isBannedFromEvent } from "~/lib/eventAuthz.server";
 
 /** POST /api/events/[id]/rsvp — body { status: "yes" | "no" | "maybe" }. Idempotent. */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -24,6 +25,17 @@ export const POST: APIRoute = async ({ params, request }) => {
     select: { id: true, dateTime: true, title: true, ownerId: true, currentGameId: true },
   });
   if (!event) return Response.json({ error: "Not found." }, { status: 404 });
+
+  // A banned account may still decline (leaving semantics), but must not signal
+  // attendance. Checked after the body parse below would be too late for the
+  // idempotency replay to matter — status is read from the body there; the
+  // cheap guard is: banned callers may only answer "no".
+  if (await isBannedFromEvent(eventId, session.user.id)) {
+    const peek = await request.clone().json().catch(() => ({} as { status?: unknown }));
+    if (peek.status !== "no") {
+      return Response.json({ error: "This account is banned from this event.", code: "EVENT_BANNED" }, { status: 403 });
+    }
+  }
 
   if (await isCurrentGameCancelled(event.currentGameId)) {
     return Response.json({ error: "This game has been cancelled." }, { status: 409 });

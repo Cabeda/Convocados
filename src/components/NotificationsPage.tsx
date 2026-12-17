@@ -261,11 +261,11 @@ export default function NotificationsPage() {
           )}
           {feed && (
             <Stack spacing={2}>
-              <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1}>
-                <Typography variant="h5" fontWeight={700}>
+              <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                <Typography component="h1" variant="h5" fontWeight={700}>
                   {archivedView ? t("archivedNotifications") : t("notifications")}
                 </Typography>
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
                   {!archivedView && feed.unreadCount > 0 && (
                     <Button size="small" startIcon={<DoneAllIcon />} disabled={busy} onClick={() => void markRead()}>
                       {t("markAllRead")}
@@ -283,8 +283,8 @@ export default function NotificationsPage() {
                       {t("archivedNotifications")}{feed.archivedCount > 0 ? ` (${feed.archivedCount})` : ""}
                     </Button>
                   )}
-                </Stack>
-              </Stack>
+                </Box>
+              </Box>
 
               <Dialog open={confirmClear} onClose={() => setConfirmClear(false)} aria-labelledby="clear-inbox-title">
                 <DialogTitle id="clear-inbox-title">{t("clearInbox")}</DialogTitle>
@@ -320,12 +320,12 @@ export default function NotificationsPage() {
                     borderRadius: 3, p: 2,
                     ...(unread ? { borderLeft: 4, borderColor: "primary.main" } : {}),
                   }}>
-                    <Stack direction="row" alignItems="flex-start" spacing={1}>
-                      <Box sx={{ flex: 1 }}>
-                        <Stack direction="row" spacing={1} alignItems="center">
+                    <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1 }}>
+                      <Box sx={{ flex: "1 1 11rem", minWidth: 0, overflowWrap: "anywhere" }}>
+                        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
                           <Typography fontWeight={unread ? 700 : 500}>{row.title}</Typography>
                           {unread && <Chip size="small" color="primary" label={t("unread")} />}
-                        </Stack>
+                        </Box>
                         <Typography variant="body2" color="text.secondary">{readableBody(row.body)}</Typography>
                         <Typography variant="caption" color="text.disabled">{when(row.createdAt)}</Typography>
                         {knowPlayerName(row) && row.eventId && (
@@ -373,7 +373,7 @@ export default function NotificationsPage() {
                           <ArchiveIcon fontSize="small" />
                         </IconButton>
                       )}
-                    </Stack>
+                    </Box>
                   </Paper>
                 );
               })}

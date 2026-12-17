@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,7 +18,10 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.convocados.wear.ui.ROUND_BEZEL_INSET
+import dev.convocados.wear.ui.assertCornersInsideBezel
 import dev.convocados.wear.ui.screen.quick.QuickScoreContent
 import dev.convocados.wear.ui.screen.score.ScoreFixtureContent
 import dev.convocados.wear.ui.screen.score.ScoreUiState
@@ -110,6 +114,38 @@ class WearLargeFontTest {
         // The band and the top button are overlays: neither may reach the
         // score, the only thing this screen is for.
         assertScoreClearOfChrome()
+    }
+
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun tennisSmallRoundDefaultFontShowsBothScores() {
+        composeRule.setContent { ConvocadosWearTheme { tennis() } }
+        for (score in listOf("40", "30")) {
+            val bounds = composeRule.onNode(hasContentDescription(score), useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val minimumHeight = with(composeRule.density) { 24.dp.toPx() }
+            assertTrue("score $score only has ${bounds.height}px to draw", bounds.height >= minimumHeight)
+        }
+        assertTennisHistoryClearsBezel()
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun tennisRoundDefaultFontHistoryClearsTheBezel() {
+        composeRule.setContent { ConvocadosWearTheme { tennis() } }
+        assertTennisHistoryClearsBezel()
+    }
+
+    private fun assertTennisHistoryClearsBezel() {
+        val history = composeRule.onNode(hasText("6-4", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertCornersInsideBezel(
+            label = "Tennis set history",
+            bounds = history,
+            display = composeRule.onRoot().fetchSemanticsNode().boundsInRoot,
+            bezelInsetPx = with(composeRule.density) { ROUND_BEZEL_INSET.toPx() },
+            because = "the first line must remain legible above the score",
+        )
     }
 
     /** The gestures are the only way to reach the actions at 227dp/2x. */
@@ -214,6 +250,7 @@ class WearLargeFontTest {
                 ).fetchSemanticsNodes().firstOrNull(),
             )
         }
+        assertQuickClockBelowActions("Next")
     }
 
     // The square leg: a square display has the room for the full labels, so
@@ -246,6 +283,25 @@ class WearLargeFontTest {
                 ).fetchSemanticsNodes().firstOrNull(),
             )
         }
+        assertQuickClockBelowActions("Next set")
+    }
+
+    @Test
+    @Config(qualifiers = "w227dp-h227dp-round")
+    fun quickTennisSmallRoundClockClearsActions() {
+        render2x { quickTennis() }
+        assertQuickClockBelowActions("Next")
+    }
+
+    private fun assertQuickClockBelowActions(actionLabel: String) {
+        val action = composeRule.onNode(hasClickAction() and hasText(actionLabel))
+            .fetchSemanticsNode().boundsInRoot
+        val clock = composeRule.onNode(hasText("0:00")).fetchSemanticsNode().boundsInRoot
+        val minimumGap = with(composeRule.density) { 2.dp.toPx() }
+        assertTrue(
+            "action $action overlaps the clock pill around $clock",
+            action.bottom <= clock.top - minimumGap,
+        )
     }
 
     @Composable

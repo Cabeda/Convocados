@@ -63,6 +63,8 @@ export interface EventData {
   locked?: boolean;
   archivedAt?: string | null;
   isAdmin?: boolean;
+  /** True when the signed-in viewer is banned by the owner from this event. */
+  viewerBannedFromEvent?: boolean;
   latitude?: number | null;
   longitude?: number | null;
   gameStatus?: string | null;

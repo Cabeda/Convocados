@@ -9,6 +9,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import ReceiptIcon from "@mui/icons-material/Receipt";
 import HistoryIcon from "@mui/icons-material/History";
 import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
+import { ThemeModeProvider } from "./ThemeModeProvider";
 import { useT } from "~/lib/useT";
 import { detectLocale } from "~/lib/i18n";
 import { dateFormatTag } from "~/lib/timezones";
@@ -89,7 +90,11 @@ interface SettlePayload {
   };
 }
 
-export function SettleUpPage({ eventId }: Props) {
+export function SettleUpPage(props: Props) {
+  return <ThemeModeProvider><SettleUpContent {...props} /></ThemeModeProvider>;
+}
+
+function SettleUpContent({ eventId }: Props) {
   const t = useT();
   const [tab, setTab] = useState(0);
   const [data, setData] = useState<SettlePayload | null>(null);
@@ -130,7 +135,7 @@ export function SettleUpPage({ eventId }: Props) {
     <Box sx={{ maxWidth: 1100, mx: "auto", p: { xs: 2, sm: 3 } }}>
       <Stack spacing={2}>
         <Box>
-          <Typography variant="h4" fontWeight={700}>
+          <Typography component="h1" variant="h4" fontWeight={700}>
             {t("settleUpTitle") ?? "Settle Up"}
           </Typography>
           <Typography variant="body2" color="text.secondary">
@@ -144,6 +149,7 @@ export function SettleUpPage({ eventId }: Props) {
             onChange={(_, v) => setTab(v)}
             variant="scrollable"
             scrollButtons="auto"
+            allowScrollButtonsMobile
           >
             <Tab icon={<ReceiptIcon />} iconPosition="start" label={t("settleTabSettle") ?? "Settle"} />
             <Tab icon={<HistoryIcon />} iconPosition="start" label={t("settleTabActivity") ?? "Your activity"} />
@@ -226,7 +232,7 @@ function SettleTab({ data, onChange }: { data: SettlePayload; onChange: () => vo
           <Typography variant="body2" color="text.secondary">
             {data.you.playerName}
           </Typography>
-          <Stack direction="row" spacing={2} sx={{ mt: 1 }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, mt: 1 }}>
             <Chip
               label={t("settleYouBalance") ?? "Balance"}
               color={data.you.balanceCents > 0 ? "warning" : "success"}
@@ -243,7 +249,7 @@ function SettleTab({ data, onChange }: { data: SettlePayload; onChange: () => vo
               label={(t("settleYouStreak") ?? "Streak") + ": " + data.you.streak}
               variant="outlined"
             />
-          </Stack>
+          </Box>
           {data.you.activeSubscription && (
             <Alert severity="info" sx={{ mt: 1 }}>
               {t("settleYouSubscribed") ?? "Subscribed"}: {data.you.activeSubscription.mode} ·

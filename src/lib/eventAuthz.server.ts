@@ -174,6 +174,18 @@ export async function hasEventPasswordAccess(
  * Whether the share link alone authorizes this caller. Granted unless the Event
  * set a password, in which case the password (or an invitation) must also be held.
  */
+/**
+ * Whether this account is banned from this Event by its owner. The ban seam
+ * for every roster-entry path (join, direct add, claim, invite accept,
+ * priority confirm): checking it at the authorization seam keeps the paths
+ * from drifting. Anonymous name-only joins carry no userId and so cannot be
+ * matched — the ban stops the account, not a sign-out alias.
+ */
+export async function isBannedFromEvent(eventId: string, userId: string | null | undefined): Promise<boolean> {
+  if (!userId) return false;
+  return (await prisma.eventBan.count({ where: { eventId, userId } })) > 0;
+}
+
 export async function checkLinkAccess(
   request: Request,
   event: AuthorizableEvent,

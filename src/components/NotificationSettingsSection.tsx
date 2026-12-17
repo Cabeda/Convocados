@@ -4,12 +4,17 @@ import {
   Divider, Snackbar, CircularProgress, TextField,
 } from "@mui/material";
 import NotificationsIcon from "@mui/icons-material/Notifications";
+import { ThemeModeProvider } from "./ThemeModeProvider";
 import { useT } from "~/lib/useT";
 import { DEFAULTS } from "~/lib/notificationPrefsDefaults";
 import { DevicePushSection } from "~/components/DevicePushSection";
 import { apiRequest } from "~/lib/api/client";
 
 type Prefs = typeof DEFAULTS;
+
+export function NotificationSettingsPage() {
+  return <ThemeModeProvider><NotificationSettingsSection /></ThemeModeProvider>;
+}
 
 export function NotificationSettingsSection() {
   const t = useT();

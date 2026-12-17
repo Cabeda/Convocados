@@ -42,16 +42,28 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: merger
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -59,10 +71,12 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"read"}'
       - name: Merge the eligible Changes
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           # Verifies the Reviewer's signature. The Fixer's job never has it, so
           # a prompt-injected Fixer cannot forge an approval.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
           DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
         run: node scripts/factory/factory-merge-run.ts

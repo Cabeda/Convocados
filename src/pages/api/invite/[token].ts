@@ -6,6 +6,7 @@ import { expirePendingInvites, acceptPlayerInvite, declinePlayerInvite } from "~
 import { finishRosterAdd } from "~/lib/teamFormation.server";
 import { activeParticipantsWhere } from "~/lib/activeParticipants.server";
 import { splitRoster } from "~/lib/rosterCapacity";
+import { isBannedFromEvent } from "~/lib/eventAuthz.server";
 
 /**
  * ADR 0025 — invite-by-link.
@@ -25,7 +26,7 @@ export const GET: APIRoute = async ({ params, request }) => {
           name: true,
           userId: true,
           event: {
-            select: { id: true, title: true, location: true, dateTime: true, timezone: true, maxPlayers: true },
+            select: { id: true, title: true, location: true, dateTime: true, timezone: true, maxPlayers: true, sport: true, durationMinutes: true, isRecurring: true, recurrenceRule: true },
           },
         },
       },
@@ -84,6 +85,10 @@ export const GET: APIRoute = async ({ params, request }) => {
       dateTime: invite.game.dateTime,
       timezone: invite.eventPlayer.event.timezone,
       maxPlayers,
+      sport: invite.eventPlayer.event.sport,
+      durationMinutes: invite.eventPlayer.event.durationMinutes,
+      isRecurring: invite.eventPlayer.event.isRecurring,
+      recurrenceRule: invite.eventPlayer.event.recurrenceRule,
     },
   });
 };
@@ -117,6 +122,15 @@ export const POST: APIRoute = async ({ params, request }) => {
     if (invite.eventPlayer.userId !== session.user.id) {
       return Response.json({ error: "This invite is not for your account." }, { status: 403 });
     }
+  }
+  // A banned account cannot accept its way back onto this roster. Declining
+  // stays allowed; an anonymous guest accept carries no account to match.
+  if (
+    body.action === "accept" &&
+    session?.user &&
+    (await isBannedFromEvent(invite.eventPlayer.eventId, session.user.id))
+  ) {
+    return Response.json({ error: "This account is banned from this event.", code: "EVENT_BANNED" }, { status: 403 });
   }
   const actingUserId = asGuest || !session?.user ? null : session.user.id;
 

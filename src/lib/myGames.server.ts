@@ -96,10 +96,23 @@ export async function fetchMyGames(userId: string, limit = 20, ownedCursor: stri
   const followedHasMore = followedRecords.length > limit;
   const followedSlice = followedDeduped.slice(0, limit);
 
+  const currentGameIds = [...new Set(
+    [...ownedSlice, ...adminSlice, ...followedSlice.map((r) => r.event as unknown as GameRow)]
+      .map((e) => e.currentGameId)
+      .filter((id): id is string => Boolean(id)),
+  )];
+  const currentGames = currentGameIds.length > 0
+    ? await prisma.game.findMany({ where: { id: { in: currentGameIds } }, select: { id: true, status: true } })
+    : [];
+  const currentGameStatus = new Map(currentGames.map((game) => [game.id, game.status]));
+  const mapWithStatus = async (e: GameRow) => ({
+    ...(await mapGame(e)),
+    currentGameStatus: e.currentGameId ? currentGameStatus.get(e.currentGameId) ?? null : null,
+  });
   const [allOwned, allAdmin, allFollowed] = await Promise.all([
-    Promise.all(ownedSlice.map(mapGame)),
-    Promise.all(adminSlice.map(mapGame)),
-    Promise.all(followedSlice.map((r) => mapGame(r.event as unknown as GameRow))),
+    Promise.all(ownedSlice.map(mapWithStatus)),
+    Promise.all(adminSlice.map(mapWithStatus)),
+    Promise.all(followedSlice.map((r) => mapWithStatus(r.event as unknown as GameRow))),
   ]);
 
   return {

@@ -16,6 +16,7 @@ const mockGetSession = vi.mocked(getSession);
 import { POST } from "~/pages/api/events/[id]/history/index";
 import { POST as POST_APPROVE } from "~/pages/api/events/[id]/history/[historyId]/approve-elo";
 import { DELETE as DELETE_PURGE } from "~/pages/api/events/[id]/purge-player";
+import { GET as getAttendance } from "~/pages/api/events/[id]/attendance";
 
 function ctx(params: Record<string, string>, body?: unknown, method = "POST") {
   const request = new Request("http://localhost/api/test", {
@@ -428,6 +429,45 @@ describe("Delete Historical Game API", () => {
 
     const deleted = await prisma.gameHistory.findUnique({ where: { id: game.id } });
     expect(deleted).toBeNull();
+  });
+
+  it("removes a deleted history occurrence from attendance", async () => {
+    const event = await seedEvent("owner1");
+    const at = new Date("2024-01-15T10:00:00Z");
+    const game = await prisma.game.create({
+      data: { eventId: event.id, dateTime: at, status: "played", teamOneName: "Team A", teamTwoName: "Team B" },
+    });
+    const eventPlayer = await prisma.eventPlayer.create({
+      data: { eventId: event.id, name: "Alice" },
+    });
+    await prisma.gameParticipant.create({
+      data: { gameId: game.id, eventPlayerId: eventPlayer.id, order: 0, team: "Team A" },
+    });
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: at,
+        status: "played",
+        teamOneName: "Team A",
+        teamTwoName: "Team B",
+        teamsSnapshot: null,
+      },
+    });
+    const attendanceCtx = (id: string) => {
+      const url = `http://localhost/api/events/${id}/attendance`;
+      return { params: { id }, request: new Request(url), url: new URL(url) } as any;
+    };
+
+    const before = await (await getAttendance(attendanceCtx(event.id))).json();
+    expect(before.totalGames).toBe(1);
+    expect(before.players.map((p: { name: string }) => p.name)).toEqual(["Alice"]);
+
+    const res = await DELETE(ctx({ id: event.id, historyId: history.id }, undefined, "DELETE"));
+    expect(res.status).toBe(204);
+
+    const after = await (await getAttendance(attendanceCtx(event.id))).json();
+    expect(after.totalGames).toBe(0);
+    expect(after.players).toEqual([]);
   });
 
   it("recalculates ELO when deleting a processed game", async () => {

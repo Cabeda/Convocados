@@ -16,6 +16,7 @@ import DeleteForeverIcon from "@mui/icons-material/DeleteForever";
 import BarChartIcon from "@mui/icons-material/BarChart";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import AddAPhotoIcon from "@mui/icons-material/AddAPhoto";
+import ScienceIcon from "@mui/icons-material/Science";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { NotificationSettingsSection } from "./NotificationSettingsSection";
@@ -953,6 +954,18 @@ export default function UserProfilePage({ userId }: { userId: string }) {
                 <ProfileVisibilitySection userId={user.id} userName={user.name} initialValue={data.profileVisibility ?? "public"} />
                 <PaymentDetailsSection />
                 <NotificationSettingsSection />
+                <Paper elevation={2} sx={{ borderRadius: 3, p: { xs: 2, sm: 3 } }}>
+                  <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between" sx={{ flexWrap: "wrap" }}>
+                    <Box>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <ScienceIcon fontSize="small" color="action" />
+                        <Typography variant="h6" fontWeight={600}>{t("labFeaturesTitle")}</Typography>
+                      </Stack>
+                      <Typography variant="body2" color="text.secondary">{t("labFeaturesDesc")}</Typography>
+                    </Box>
+                    <Button variant="outlined" href="/settings/labs">{t("labFeaturesTitle")}</Button>
+                  </Stack>
+                </Paper>
                 <ChangePasswordSection hasPassword={hasPassword ?? false} />
                 <LinkedCredentialsSection profilePath={`/users/${user.id}`} />
                 <ExportDataSection />

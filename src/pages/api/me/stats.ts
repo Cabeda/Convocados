@@ -3,7 +3,7 @@ import { prisma } from "../../../lib/db.server";
 import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
-import { occurrenceRosterNamesMap } from "../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, servedTeamsSnapshots } from "../../../lib/gameRoster.server";
 import { settledGameIdsByOccurrence } from "../../../lib/participants.server";
 import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
 import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
@@ -137,6 +137,22 @@ export const GET: APIRoute = async ({ request }) => {
   // canonicalises to the ballot entry that row resolved to at write time,
   // which is not always its own account (see canonicalVote below).
   const ballotByHistory = new Map<string, string[]>();
+  // The sides each occurrence was played on, served from the durable Game
+  // roster (frozen snapshot only pre-Game) — the same served lineup the
+  // history list shows, so form cannot credit a side the snapshot froze
+  // before a roster edit/rename.
+  const servedTeamsByHistory = new Map<string, string | null>();
+  // The chooser-resolved Game per history, so duplicate histories (the
+  // original row and the advance's outgoing duplicate) can collapse onto
+  // their one Game when occurrences are counted below.
+  const gameIdByHistory = new Map<string, string | null>();
+  // Whether the initial histories/events load (below) failed. The rows
+  // are loaded again later for attendance, so the enrichment and form
+  // fallbacks consult this flag to blank served/ballot for those rows
+  // instead of resurrecting the frozen snapshot via dateTime pairing or
+  // `row.teamsSnapshot` — a transient failure on that one read must not
+  // credit a game (or a win) the durable roster did not record.
+  let initialBallotLoadFailed = false;
   if (allEventIds.length > 0) {
     try {
       const [statHistories, statEvents] = await Promise.all([
@@ -158,29 +174,78 @@ export const GET: APIRoute = async ({ request }) => {
       }
       for (const [eid, rowsForEvent] of historiesByStatEvent) {
         const statEvent = statEventById.get(eid);
-        if (!statEvent) continue;
-        const gameIds = await settledGameIdsByOccurrence(
-          rowsForEvent.map((h) => ({
-            key: h.id,
-            event: statEvent,
-            latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
-          })),
-        );
-        const namesByHistory = await occurrenceRosterNamesMap(
-          eid,
-          rowsForEvent.map((h) => ({
-            key: h.id,
-            gameId: gameIds.get(h.id) ?? null,
-            historyId: h.id,
-            dateTime: h.dateTime,
-            teamsSnapshot: h.teamsSnapshot,
-          })),
-        );
-        for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        if (!statEvent) {
+          // Same isolation as the chooser/ballot catch below: no event row
+          // means no chooser/served resolution for this event, so blank it
+          // instead of letting enrichment/form resurrect the snapshot.
+          for (const h of rowsForEvent) {
+            servedTeamsByHistory.set(h.id, null);
+            ballotByHistory.set(h.id, []);
+          }
+          continue;
+        }
+        const blankServed = () => {
+          for (const h of rowsForEvent) servedTeamsByHistory.set(h.id, null);
+        };
+        let gameIds: Awaited<ReturnType<typeof settledGameIdsByOccurrence>>;
+        try {
+          gameIds = await settledGameIdsByOccurrence(
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              event: statEvent,
+              latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
+            })),
+          );
+          for (const [historyId, gameId] of gameIds) gameIdByHistory.set(historyId, gameId);
+          const namesByHistory = await occurrenceRosterNamesMap(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              historyId: h.id,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        } catch {
+          // Isolated to this event, like the served read below: its form
+          // blanks (served null) rather than resurrecting the frozen teams,
+          // and later events keep their own ballot/chooser/served maps.
+          // The ballot blanks too (present-but-empty), so the enrichment
+          // below takes its ballot branch with no names instead of
+          // re-running this failing read — a persistent failure would
+          // abort the whole response, and a chooser-only failure would
+          // succeed there via dateTime pairing and credit attendance from
+          // the frozen snapshot while the form blanks.
+          blankServed();
+          for (const h of rowsForEvent) ballotByHistory.set(h.id, []);
+          continue;
+        }
+        try {
+          const servedTeams = await servedTeamsSnapshots(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, served] of servedTeams) servedTeamsByHistory.set(historyId, served);
+        } catch {
+          // Blank this event's form — a served null, never the frozen teams;
+          // the ballot resolution above (and the tally it feeds) is unaffected.
+          blankServed();
+        }
       }
     } catch {
       // Ballot resolution is an enhancement over the row-keyed tally below;
-      // a failure keeps the existing per-vote canonicalisation.
+      // a failure keeps the existing per-vote canonicalisation. But the
+      // rows loaded again below must not fall back to the frozen snapshot:
+      // record the failure so enrichment blanks their names and the form
+      // loop serves null instead of `row.teamsSnapshot`.
+      initialBallotLoadFailed = true;
     }
   }
   const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string; blocked?: boolean } => {
@@ -376,14 +441,43 @@ export const GET: APIRoute = async ({ request }) => {
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
       [...historyByEvent.entries()].map(async ([eid, rows]) => {
-        if (rows.every((h) => ballotByHistory.has(h.id))) {
-          return [eid, rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] }))] as const;
+        // One Game, one occurrence: the original history and the advance's
+        // outgoing duplicate resolve to the same Game, so counting both
+        // would double-count attendance and form. Prefer the sibling
+        // carrying the frozen snapshot (as `loadReplayGames` does); rows
+        // with no resolved Game still count individually.
+        const collapse = <T extends { id: string; dateTime: Date; teamsSnapshot: string | null }>(list: T[]): T[] => {
+          const byGameId = new Map<string, T>();
+          for (const row of list) {
+            const gameId = gameIdByHistory.get(row.id) ?? null;
+            const key = gameId ?? `history:${row.id}`;
+            const kept = byGameId.get(key);
+            if (!kept || (kept.teamsSnapshot === null && row.teamsSnapshot !== null)) {
+              byGameId.set(key, row);
+            }
+          }
+          return [...byGameId.values()].sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
+        };
+        if (initialBallotLoadFailed) {
+          // The initial load failed, so no ballot/served resolution ran for
+          // any event: blank this event's names and served teams instead
+          // of re-reading via dateTime pairing, which would credit the
+          // frozen snapshot for a re-timed occurrence.
+          for (const h of rows) servedTeamsByHistory.set(h.id, null);
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
         }
-        const namesByKey = await occurrenceRosterNamesMap(
-          eid,
-          rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-        );
-        return [eid, rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] }))] as const;
+        if (rows.every((h) => ballotByHistory.has(h.id))) {
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] })))] as const;
+        }
+        // Partial ballot: some row of this event never resolved through
+        // the chooser (e.g. it settled after the ballot load). Blank the
+        // whole event — names and served teams — rather than re-reading
+        // by dateTime pairing, which would miss a re-timed Game and
+        // resurrect the frozen snapshot names/side, disagreeing with the
+        // rows the chooser already resolved. Same blanking as a failed
+        // fallback read, scoped to this event only.
+        for (const h of rows) servedTeamsByHistory.set(h.id, null);
+        return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
       }),
     ),
   );
@@ -424,7 +518,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   // ── Player progress (engagement block) ──────────────────────────────────
   // Derived from the rows already loaded above: enriched rosters give played
-  // games / co-players / quest / streaks, snapshots+scores give form.
+  // games / co-players / quest / streaks, served teams+scores give form.
   const myNames = new Set([...playerNameByEvent.values()].map((n) => n.toLowerCase()));
   const hasMe = (names: string[] | undefined, eventId: string) => {
     const mine = (playerNameByEvent.get(eventId) ?? "").toLowerCase();
@@ -441,7 +535,19 @@ export const GET: APIRoute = async ({ request }) => {
     for (const row of rows) {
       if (row.status !== "played" || !hasMe(row.playerNames, eid)) continue;
       let result: FormResult | null = null;
-      const teams = parseTeamsSnapshot(row.teamsSnapshot);
+      // Served teams (durable Game roster, frozen only pre-Game) decide the
+      // side — never a served `null` falling back to the frozen snapshot,
+      // which would resurrect a ghost side on an emptied roster.
+      // A row absent from the served map never serves the frozen
+      // snapshot: a successful resolution sets an entry for every row
+      // (pre-Game rows carry their frozen teams as that entry), so
+      // absence is a failure blank, like the initial-load flag above.
+      const servedSnapshot = initialBallotLoadFailed
+        ? null
+        : servedTeamsByHistory.has(row.id)
+          ? servedTeamsByHistory.get(row.id) ?? null
+          : null;
+      const teams = parseTeamsSnapshot(servedSnapshot);
       if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
         const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
         const idx = teams.findIndex((t) => t.players.some((n) => n.toLowerCase() === mine));

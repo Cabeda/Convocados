@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedByMarker, blockKind, blockNotice, latestBlockedBy, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
+import { blockedByMarker, blockKind, blockNotice, failureFingerprint, latestBlockedBy, latestBlockReport, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
 
 const question = JSON.stringify({ question: "Keep the opt-in default off?", recommendation: "Yes, preserve existing behavior." });
 
@@ -53,9 +53,40 @@ describe("blocked work does not imply a missing owner decision", () => {
     expect(blockNotice("technical", "Cabeda", undefined, "head abc1234")).toContain("head abc1234");
     expect(blockNotice("technical", "Cabeda")).not.toContain("State when this hold was posted");
   });
+  it("ignores reports older than 60s and chooses the latest report by timestamp", () => {
+    const at = "2026-01-03T10:00:00Z";
+    const author = "github-actions[bot]";
+    const report = (body: string, createdAt: string) => ({ body, author, createdAt });
+    expect(latestBlockReport([report("<!-- factory:block:decision -->\nold", "2026-01-03T09:57:00Z")], at, [author])).toBeUndefined();
+    expect(latestBlockReport([report("<!-- factory:block:decision -->\ntoo-old", "2026-01-03T09:58:59Z")], at, [author])).toBeUndefined();
+    expect(latestBlockReport([report("<!-- factory:block:decision -->\nexact", "2026-01-03T09:59:00Z")], at, [author])?.body)
+      .toContain("<!-- factory:block:decision -->");
+    expect(latestBlockReport([report("<!-- factory:block:technical -->\nwithin", "2026-01-03T09:59:01Z")], at, [author])?.body)
+      .toContain("technical");
+    const earlier = report("<!-- factory:block:decision -->\nearlier", "2026-01-03T09:59:50Z");
+    const later = report("<!-- factory:block:technical -->\nlater", "2026-01-03T10:00:00Z");
+    const middle = report("<!-- factory:block:unknown -->\nmiddle", "2026-01-03T09:59:55Z");
+    expect(latestBlockReport([earlier, later, middle], at, [author])?.body).toContain("later");
+  });
+
+  it("normalises run URLs and delivery suffixes before fingerprinting failures", () => {
+    expect(failureFingerprint("x https://a/runs/1")).toBe(failureFingerprint("x https://b/runs/2"));
+    expect(failureFingerprint("branch factory/59-x-delivery-48788536363 failed"))
+      .toBe(failureFingerprint("branch factory/59-x-delivery-48788536364 failed"));
+    expect(failureFingerprint("same message")).not.toBe(failureFingerprint("different message"));
+  });
+
   it("parks a Change on a named blocker Issue and reads the latest one back", () => {
     expect(blockedByMarker(2244)).toBe("<!-- factory:blocked-by:#2244 -->");
     expect(latestBlockedBy(["nothing here", blockedByMarker(9), `again ${blockedByMarker(12)}`])).toBe(12);
     expect(latestBlockedBy(["no marker", undefined, null])).toBeNull();
+    // Writers filter: a stranger pointing a held Change at a closed Issue
+    // must not be read as its blocker.
+    const writers = new Set(["convocarados-factory[bot]"]);
+    expect(latestBlockedBy([
+      { body: blockedByMarker(44), author: "outside-contributor" },
+      { body: blockedByMarker(45), author: "convocarados-factory[bot]" },
+    ], writers)).toBe(45);
+    expect(latestBlockedBy([{ body: blockedByMarker(44), author: "outside-contributor" }], writers)).toBeNull();
   });
 });

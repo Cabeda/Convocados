@@ -371,9 +371,12 @@ export default function AdminDashboardPage() {
       <ResponsiveLayout>
         <Container maxWidth="lg" sx={{ py: 4 }}>
           <Stack spacing={4}>
-            <Box>
-              <Typography variant="h4" fontWeight={700}>{t("adminDashboard")}</Typography>
-              <Typography variant="body2" color="text.secondary">{t("adminDashboardDesc")}</Typography>
+            <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2, flexWrap: "wrap" }}>
+              <Box>
+                <Typography component="h1" variant="h4" fontWeight={700}>{t("adminDashboard")}</Typography>
+                <Typography variant="body2" color="text.secondary">{t("adminDashboardDesc")}</Typography>
+              </Box>
+              <Button variant="outlined" href="/admin/features">{t("adminFeatureFlags")}</Button>
             </Box>
 
             {loading || !stats ? (
@@ -448,13 +451,13 @@ export default function AdminDashboardPage() {
                 {Object.keys(stats.sportDistribution).length > 0 && (
                   <Paper elevation={1} sx={{ p: 3 }}>
                     <Typography variant="h6" fontWeight={600} gutterBottom>{t("adminSportDistribution")}</Typography>
-                    <Stack direction="row" flexWrap="wrap" gap={1}>
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
                       {Object.entries(stats.sportDistribution)
                         .sort(([, a], [, b]) => b - a)
                         .map(([sport, count]) => (
                           <Chip key={sport} label={`${sport} (${count})`} variant="outlined" />
                         ))}
-                    </Stack>
+                    </Box>
                   </Paper>
                 )}
 
@@ -531,7 +534,7 @@ export default function AdminDashboardPage() {
                       {/* Platform breakdown */}
                       <Box>
                         <Typography variant="subtitle2" fontWeight={600} gutterBottom>{t("adminPlatformBreakdown")}</Typography>
-                        <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 2 }}>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", mb: 2 }}>
                           <Chip label={`Android: ${usageSummary.platforms.android}`} color="success" variant="outlined" />
                           <Chip label={`iOS: ${usageSummary.platforms.ios}`} color="secondary" variant="outlined" />
                           <Chip label={`Web: ${usageSummary.platforms.web}`} color="primary" variant="outlined" />
@@ -541,7 +544,7 @@ export default function AdminDashboardPage() {
                         {usageSummary.platforms.web > 0 && usageSummary.webDrillDown && (
                           <Stack spacing={1} sx={{ pl: 2, borderLeft: 3, borderColor: "primary.main" }}>
                             <Typography variant="caption" fontWeight={600} color="text.secondary">{t("adminWebBrowsers")}</Typography>
-                            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                            <Stack direction="row" spacing={0.5} sx={{ flexWrap: "wrap" }} useFlexGap>
                               {Object.entries(usageSummary.webDrillDown.browsers)
                                 .sort(([, a], [, b]) => b - a)
                                 .map(([name, count]) => (
@@ -549,7 +552,7 @@ export default function AdminDashboardPage() {
                                 ))}
                             </Stack>
                             <Typography variant="caption" fontWeight={600} color="text.secondary">{t("adminWebOS")}</Typography>
-                            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                            <Stack direction="row" spacing={0.5} sx={{ flexWrap: "wrap" }} useFlexGap>
                               {Object.entries(usageSummary.webDrillDown.os)
                                 .sort(([, a], [, b]) => b - a)
                                 .map(([name, count]) => (

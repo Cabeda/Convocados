@@ -1,11 +1,9 @@
 package dev.convocados.ui.screen.publicgames
 
-import android.view.MotionEvent
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,9 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.convocados.R
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -32,8 +28,11 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.PublicEvent
-import dev.convocados.ui.screen.games.formatRelativeDate
-import dev.convocados.ui.screen.games.SportIcon
+import dev.convocados.designsystem.MatchDayTokens
+import dev.convocados.ui.screen.games.GameSummaryRow
+import dev.convocados.ui.screen.games.gameSummaryColumns
+import dev.convocados.ui.theme.ConvocadosLayout
+import dev.convocados.ui.theme.contentMaxWidthDp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -128,11 +127,15 @@ fun PublicGamesScreen(
     ) { padding ->
         if (loading) { Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) }; return@Scaffold }
 
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        val contentMaxWidth = contentMaxWidthDp(ConvocadosLayout.Expanded).dp
+        val gap = MatchDayTokens.CARD_GAP.dp
+        val inset = MatchDayTokens.CARD_INSET.dp
+        Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally) {
             // Sport filter chips
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = inset, vertical = gap),
+                horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 SPORT_FILTERS.forEach { sport ->
                     FilterChip(
@@ -150,51 +153,39 @@ fun PublicGamesScreen(
             if (showMap) {
                 PublicGamesMapView(events = events, onEventClick = onEventClick)
             } else {
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (events.isEmpty()) {
-                        item {
-                            Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.height(8.dp))
-                                Text(stringResource(R.string.no_public_games), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                                Text(stringResource(R.string.no_public_games_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                    }
-                    items(events, key = { it.id }) { event ->
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEventClick(event.id) }
-                                .then(
-                                    with(sharedTransitionScope) {
-                                        Modifier.sharedElement(
-                                            rememberSharedContentState(key = "item-container-${event.id}"),
-                                            animatedVisibilityScope = animatedVisibilityScope
-                                        )
-                                    }
-                                )
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                                        SportIcon(event.sport, modifier = Modifier.size(20.dp).padding(end = 4.dp))
-                                        Text(event.title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Card(colors = CardDefaults.cardColors(containerColor = if (event.spotsLeft == 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer)) {
-                                            Text(if (event.spotsLeft == 0) stringResource(R.string.full) else stringResource(R.string.spots_left, event.spotsLeft), color = if (event.spotsLeft == 0) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
-                                        }
-                                    }
+                BoxWithConstraints(Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()) {
+                    val columns = gameSummaryColumns(maxWidth - inset * 2)
+                    LazyColumn(
+                        contentPadding = PaddingValues(inset),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        if (events.isEmpty()) {
+                            item {
+                                Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(stringResource(R.string.no_public_games), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(stringResource(R.string.no_public_games_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                                 }
-                                Text(stringResource(R.string.event_meta, formatRelativeDate(event.dateTime), event.playerCount, event.maxPlayers), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                                if (event.location.isNotBlank()) Text(event.location, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
                             }
                         }
-                    }
-                    if (hasMore) {
-                        item { TextButton(onClick = { viewModel.loadMore() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.load_more), color = MaterialTheme.colorScheme.primary) } }
+                        items(events.chunked(columns), key = { it.first().id }) { row ->
+                            GameSummaryRow(row, columns, onEventClick) { id ->
+                                with(sharedTransitionScope) {
+                                    Modifier.sharedElement(
+                                        rememberSharedContentState(key = "item-container-$id"),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                    )
+                                }
+                            }
+                        }
+                        if (hasMore) {
+                            item {
+                                TextButton(onClick = { viewModel.loadMore() }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.load_more), color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
                 }
             }

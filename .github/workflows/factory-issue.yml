@@ -56,9 +56,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -93,9 +104,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: pnpm/action-setup@v6
         with:
           run_install: false
@@ -130,6 +152,7 @@ jobs:
     # start a checkout to answer a question nobody asked.
     needs: intake
     if: >-
+      vars.FACTORY_PAUSED != 'true' &&
       !cancelled() &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.action == 'labeled' && github.event.label.name == (vars.FACTORY_READY_LABEL || 'ready-for-agent')) ||
@@ -155,9 +178,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -176,15 +210,19 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then args+=(--force); fi
           node scripts/factory/admission.ts "${args[@]}"
           cat "$GITHUB_OUTPUT"
-      # v1.15.0 requires a reserved attempt before any lease can be claimed;
+      # v1.22.0 requires a reserved attempt before any lease can be claimed;
       # the budget marker is also what caps this Issue's retries. Without it
       # --claim exits 65 ("attempt not reserved") and no run starts.
+      # Re-check paused at step time: a pause flipped in while this job was
+      # checking out must not spend attempt budget or post a lease.
       - name: Reserve the attempt before inference
         id: reserve
-        if: steps.admit.outputs.run == 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
+          FACTORY_ISSUES_PER_DAY: ${{ vars.FACTORY_ISSUES_PER_DAY }}
         run: |
           output="$(node scripts/factory/issue-attempt.ts)"
           if [ -n "$output" ]; then
@@ -195,19 +233,21 @@ jobs:
       # a silent green skip that the picker re-offers forever; surface it and
       # label the Issue blocked so admission stops offering it until resume.
       - name: Surface a refused attempt on the Issue
-        if: steps.admit.outputs.run == 'true' && steps.reserve.outputs.run != 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true' && steps.reserve.outcome == 'success' && steps.reserve.outputs.run == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL || 'factory:blocked' }}
           REASON: ${{ steps.reserve.outputs.reason }}
         run: |
+          blocked_label="$(printf '%s' "$BLOCKED_LABEL" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          [ -n "$blocked_label" ] || blocked_label="factory:blocked"
           gh issue comment "$ISSUE" --body "**Blocked.** The factory could not reserve an attempt: ${REASON:-budget exhausted}. Renew the attempt window with \`/factory resume\` to unblock it."
-          gh issue edit "$ISSUE" --add-label "$BLOCKED_LABEL"
+          gh issue edit "$ISSUE" --add-label "$blocked_label"
       # Durable lease: stops the heartbeat re-offering this Issue and counts
       # it against the slots until the TTL expires. No model sees this token.
       - name: Lease the issue to this run
-        if: steps.reserve.outputs.run == 'true'
+        if: vars.FACTORY_PAUSED != 'true' && steps.reserve.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
@@ -249,6 +289,8 @@ jobs:
     outputs:
       base: ${{ steps.candidate.outputs.base }}
       packaged: ${{ steps.package.outputs.packaged }}
+      handoff-attempt: ${{ steps.record-handoff.outputs.attempt }}
+      agent-outcome: ${{ steps.agent.outcome }}
     steps:
       - name: Check the pause switch
         run: |
@@ -266,9 +308,20 @@ jobs:
           # merge needs real history; the agent then pays for one run instead of
           # re-deriving work that is already committed.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - name: Set the committer identity
         # The action sets a global `opencode-agent[bot]` identity, and the CLA
         # check reads commit authors: a Change whose commits carry a name the
@@ -319,11 +372,13 @@ jobs:
 
       - name: Implement the ready issue
         id: agent
+        if: vars.FACTORY_PAUSED != 'true'
         timeout-minutes: 45
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_MODEL_CHAIN: ${{ vars.FACTORY_MODEL_CHAIN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -404,23 +459,113 @@ jobs:
       # (Before packaging would break it: stageHandoff refuses an existing
       # destination directory.)
       - name: Record how the agent step ended
+        id: record-handoff
         if: always() && !cancelled() && steps.candidate.outputs.base != ''
         env:
           RUN_OUTCOME: ${{ steps.agent.outcome }}
         run: |
           mkdir -p "$RUNNER_TEMP/factory-handoff"
           printf '%s\n' "$RUN_OUTCOME" > "$RUNNER_TEMP/factory-handoff/agent-outcome"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         if: always() && !cancelled() && steps.candidate.outputs.base != ''
         with:
-          name: factory-handoff
+          name: factory-handoff-${{ github.run_attempt }}
           path: ${{ runner.temp }}/factory-handoff/
-          retention-days: 7
+          retention-days: 30
+
+  # A pause that lands after admit reserved the attempt but before the agent
+  # ran leaves no work delivered; refusing to refund would burn the Issue's
+  # attempt for a round that never executed. This job is independent of the
+  # paused guards so it still runs when the factory job was skipped or the
+  # agent step was skipped mid-job; it also releases the live lease that run
+  # claimed so the Issue is not held until the TTL expires.
+  refund:
+    needs: [admit, factory]
+    if: >-
+      always() &&
+      needs.admit.outputs.run == 'true' &&
+      (needs.factory.result == 'skipped' || needs.factory.outputs.agent-outcome == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+        with:
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        id: verify
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Refund the unused reservation and remove its marker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          marker="<!-- factory:issue-attempt:${ISSUE}:${RUN_ID}:${RUN_ATTEMPT} -->"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/comments" > "$RUNNER_TEMP/comments.json"
+          ids="$(MARKER="$marker" node -e '
+            const fs = require("node:fs");
+            const pages = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            for (const page of pages) for (const comment of page) {
+              const login = String(comment.user?.login ?? "").toLowerCase().replace(/\[bot\]$/, "");
+              if (comment.body === process.env.MARKER && login === "github-actions") console.log(comment.id);
+            }
+          ' "$RUNNER_TEMP/comments.json")"
+          if [ -z "$ids" ]; then
+            echo "::error title=Attempt refund::reservation marker for #${ISSUE} run ${RUN_ID}:${RUN_ATTEMPT} not found"
+            exit 1
+          fi
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/issues/comments/${id}"
+          done <<< "$ids"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "<!-- factory:attempt-refund -->
+          The agent did not run for this reservation; the unused issue-attempt reservation is refunded."
+      - name: Release the lease this run took without working
+        # Runs even when the refund step failed: refunding the reservation and
+        # freeing the lease are independent bookkeeping, and a failed DELETE or
+        # missing marker must not leave the Issue leased until the TTL.
+        # Still fenced on the pin verify: a mismatched runtime must not stamp
+        # any marker, including a release.
+        if: always() && steps.verify.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
+        run: node scripts/factory/admission.ts --release "$ISSUE"
 
   validate:
     needs: factory
-    if: needs.factory.outputs.packaged == 'true'
+    # Dispatch skips intake. Check the factory result directly so the inherited
+    # skip does not suppress validation of a successfully staged bundle.
+    if: >-
+      !cancelled() &&
+      needs.factory.result == 'success' &&
+      needs.factory.outputs.packaged == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -436,12 +581,23 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.factory.outputs.base }}
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/download-artifact@v8
         with:
-          name: factory-handoff
+          name: factory-handoff-${{ needs.factory.outputs.handoff-attempt }}
           path: ${{ runner.temp }}/factory-handoff
       - uses: pnpm/action-setup@v6
         with:
@@ -454,7 +610,10 @@ jobs:
       - name: Check out the bundled candidate
         id: inspect
         run: |
-          head="$(node scripts/factory/trusted-handoff.ts inspect "$RUNNER_TEMP/factory-handoff" . "$ISSUE" "$BASE_SHA")"
+          set -u
+          handoff="$RUNNER_TEMP/factory-handoff"
+          classification="$(node scripts/factory/trusted-handoff.ts classify "$handoff" . "$ISSUE" "$BASE_SHA")"
+          head="$(jq -er .head <<< "$classification")"
           git show "$BASE_SHA:scripts/factory/gate.sh" > "$RUNNER_TEMP/factory-gate.sh"
           git -c core.hooksPath=/dev/null switch --detach "$head"
           printf 'head=%s\n' "$head" >> "$GITHUB_OUTPUT"
@@ -493,9 +652,20 @@ jobs:
           # from, which may no longer be the tip. A shallow clone cannot
           # satisfy that prerequisite, so delivery needs real history.
           fetch-depth: 0
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -505,7 +675,7 @@ jobs:
         # Blocked instead of leaving the Issue looking unclaimed.
         continue-on-error: true
         with:
-          name: factory-handoff
+          name: factory-handoff-${{ needs.factory.outputs.handoff-attempt }}
           path: ${{ runner.temp }}/factory-handoff
 
       - name: Bind delivery to the validated head
@@ -517,11 +687,16 @@ jobs:
         run: |
           handoff="$RUNNER_TEMP/factory-handoff"
           if [[ "$VALIDATION_RESULT" != success ]]; then
-            # Never delete the bundle: a downgraded or blocked handoff still
-            # pushes its branch (no Change opened), preserving the work —
-            # including the commit that reproduces the defect — for the next
-            # attempt. Only the review status is withdrawn. The comparison
-            # uses JS trim(), matching every downstream reader of the file.
+            # Only a strictly publishable bundle may leave the artifact as a
+            # retained branch. Do this before the App token is minted.
+            if [[ -f "$handoff/change.bundle" ]] &&
+              ! node scripts/factory/trusted-handoff.ts guard-retained "$handoff" . "$ISSUE" "$BASE_SHA"; then
+              rm -f -- "$handoff/change.bundle"
+              printf '%s\n' blocked > "$handoff/status"
+              printf '%s\n' "The retained bundle failed the App publication guard." > "$handoff/validation-failed"
+              printf '\nThe App publication guard rejected the bundle. Retrieve it from the previously uploaded run artifact.\n' >> "$handoff/comment.md"
+            fi
+            # Use JS trim(), matching every downstream reader of the file.
             if [[ "$(node -e 'const fs = require("node:fs"); try { process.stdout.write(fs.readFileSync(process.argv[1], "utf8").trim()); } catch {}' "$handoff/status")" == review ]]; then
               printf '%s\n' blocked > "$handoff/status"
               # Provenance marker: delivery must not mistake this downgrade
@@ -532,11 +707,17 @@ jobs:
             exit 0
           fi
           test -n "$VALIDATED_HEAD"
-          test "$(node scripts/factory/trusted-handoff.ts inspect "$handoff" . "$ISSUE" "$BASE_SHA")" = "$VALIDATED_HEAD"
+          classification="$(node scripts/factory/trusted-handoff.ts classify "$handoff" . "$ISSUE" "$BASE_SHA")"
+          test "$(jq -er .head <<< "$classification")" = "$VALIDATED_HEAD"
+          if jq -e '.protectedPaths | length > 0' <<< "$classification" >/dev/null; then
+            printf '%s\n' "$classification" > "$RUNNER_TEMP/owner-publication.json"
+            rm -f -- "$handoff/change.bundle"
+          fi
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: implementer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -544,9 +725,19 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"contents":"write","pull_requests":"write","issues":"write"}'
       - name: Push the branch, open the Change, and report
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HANDOFF_DIR: ${{ runner.temp }}/factory-handoff
+          OWNER_PUBLICATION_FILE: ${{ runner.temp }}/owner-publication.json
+          HANDOFF_ATTEMPT: ${{ needs.factory.outputs.handoff-attempt }}
+          BASE_SHA: ${{ needs.factory.outputs.base }}
+          RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          MORDECAI_RUNTIME_REPOSITORY: Cabeda/mordecai
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+          FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: node scripts/factory/deliver.ts

@@ -3,19 +3,16 @@ import type * as ReactLeaflet from "react-leaflet";
 import type * as Leaflet from "leaflet";
 import {
   Container, Paper, Typography, Box, Stack, Chip, Button,
-  CircularProgress, Grid, ToggleButtonGroup, ToggleButton,
+  CircularProgress, ToggleButtonGroup, ToggleButton,
   FormControlLabel, Switch, FormControl, Select, MenuItem, InputLabel,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Alert,
 } from "@mui/material";
 import SportsIcon from "@mui/icons-material/Sports";
-import LocationOnIcon from "@mui/icons-material/LocationOn";
-import LocationCityIcon from "@mui/icons-material/LocationCity";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
-import PeopleIcon from "@mui/icons-material/People";
 import GridViewIcon from "@mui/icons-material/GridView";
 import TableRowsIcon from "@mui/icons-material/TableRows";
 import MapIcon from "@mui/icons-material/Map";
 import EventRepeatIcon from "@mui/icons-material/EventRepeat";
+import { DiscoverGameCard, discoverGameGrid } from "./DiscoverGameCard";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { useT } from "~/lib/useT";
@@ -25,6 +22,7 @@ import { normalizeCity } from "~/lib/city";
 import { formatDateInTz } from "~/lib/timezones";
 import { parseRecurrenceRule, describeRecurrenceRule } from "~/lib/recurrence";
 import { apiRequest } from "~/lib/api/client";
+import { matchDay } from "~/theme/tokens";
 
 function recurrenceLabel(ruleJson: string | null | undefined, locale: Locale) {
   const rule = parseRecurrenceRule(ruleJson ?? null);
@@ -65,107 +63,21 @@ function CardView({ events, locale, t }: {
   t: TFunction;
 }) {
   return (
-    <Grid container spacing={2}>
-      {events.map((ev) => {
-        const date = new Date(ev.dateTime);
-        const isFull = ev.spotsLeft === 0;
-        const sportPreset = getSportPreset(ev.sport);
-        const recurrenceDesc = recurrenceLabel(ev.recurrenceRule, locale);
-        return (
-          <Grid key={ev.id} size={{ xs: 12, sm: 6 }}>
-            <Paper
-              elevation={2}
-              sx={{
-                borderRadius: 3, p: 3, height: "100%",
-                display: "flex", flexDirection: "column", gap: 1.5,
-                transition: "transform 0.15s, box-shadow 0.15s",
-                "&:hover": { transform: "translateY(-2px)", boxShadow: 6 },
-              }}
-            >
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <Typography variant="h6" fontWeight={700} noWrap sx={{ flex: 1 }}>
-                  {ev.title}
-                </Typography>
-                <Box sx={{ display: "flex", gap: 0.5, ml: 1, flexShrink: 0 }}>
-                  <Chip
-                    label={t(sportPreset.labelKey as Parameters<typeof t>[0])}
-                    size="small"
-                    variant="outlined"
-                    color="primary"
-                  />
-                  {ev.isRecurring && (
-                    <Chip
-                      icon={<EventRepeatIcon />}
-                      label={recurrenceDesc ?? t("recurring")}
-                      size="small"
-                      variant="outlined"
-                      color="secondary"
-                    />
-                  )}
-                </Box>
-              </Box>
-
-              <Stack spacing={0.5}>
-                {ev.city && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                    <LocationCityIcon fontSize="small" color="action" />
-                    <Typography variant="body2" color="text.secondary" noWrap>
-                      {ev.city}
-                    </Typography>
-                  </Box>
-                )}
-                {ev.location && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                    <LocationOnIcon fontSize="small" color="action" />
-                    <Typography variant="body2" color="text.secondary" noWrap>
-                      {ev.location}
-                    </Typography>
-                  </Box>
-                )}
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                  <AccessTimeIcon fontSize="small" color="action" />
-                  <Typography variant="body2" color="text.secondary">
-                    {formatDateInTz(date, locale, ev.timezone || "UTC", {
-                      weekday: "short", month: "short", day: "numeric",
-                      hour: "2-digit", minute: "2-digit",
-                    })}
-                    {recurrenceDesc && ` · ${recurrenceDesc}`}
-                  </Typography>
-                </Box>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                  <PeopleIcon fontSize="small" color="action" />
-                  <Typography variant="body2" color="text.secondary">
-                    {ev.playerCount}/{ev.maxPlayers}
-                  </Typography>
-                  {isFull ? (
-                    <Chip label={t("full")} size="small" color="error" sx={{ ml: 0.5 }} />
-                  ) : (
-                    <Chip
-                      label={t("spotsLeft", { n: ev.spotsLeft })}
-                      size="small"
-                      color="success"
-                      sx={{ ml: 0.5 }}
-                    />
-                  )}
-                </Box>
-              </Stack>
-
-              <Box sx={{ mt: "auto", pt: 1 }}>
-                  <Button
-                    variant="contained"
-                    fullWidth
-                    href={`/events/${ev.id}`}
-                    sx={{ borderRadius: 2 }}
-                  >
-                    {t("joinGame")}
-                  </Button>
-
-              </Box>
-            </Paper>
-          </Grid>
-        );
-      })}
-    </Grid>
+    <Box sx={discoverGameGrid}>
+      {events.map((event) => (
+        <DiscoverGameCard
+          key={event.id}
+          game={event}
+          dateTime={event.dateTime}
+          kickoff={formatDateInTz(new Date(event.dateTime), locale, event.timezone || "UTC", {
+            weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+          })}
+          recurrence={recurrenceLabel(event.recurrenceRule, locale) ?? (event.isRecurring ? t("recurring") : null)}
+          city={event.city}
+          t={t}
+        />
+      ))}
+    </Box>
   );
 }
 
@@ -177,7 +89,7 @@ function TableView({ events, locale, t }: {
   t: TFunction;
 }) {
   return (
-    <TableContainer component={Paper} elevation={2} sx={{ borderRadius: 3 }}>
+    <TableContainer component={Paper} variant="outlined" role="region" aria-label={t("viewTable")} tabIndex={0}>
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -473,7 +385,7 @@ export default function PublicGamesPage() {
           <Stack spacing={3}>
             <Box textAlign="center">
               <SportsIcon sx={{ fontSize: 56, color: "primary.main", mb: 1 }} />
-              <Typography variant="h4" fontWeight={700}>{t("publicGames")}</Typography>
+              <Typography component="h1" variant="h4" fontWeight={700}>{t("publicGames")}</Typography>
               <Typography variant="body1" color="text.secondary" mt={1}>
                 {t("publicGamesSubtitle")}
               </Typography>
@@ -482,13 +394,13 @@ export default function PublicGamesPage() {
             {/* Filter bar + view toggle */}
             <Paper elevation={1} sx={{ borderRadius: 3, p: 2 }}>
               <Stack
-                direction={{ xs: "column", sm: "row" }}
+                direction={{ xs: "column", md: "row" }}
                 spacing={2}
-                alignItems={{ sm: "center" }}
+                alignItems={{ md: "center" }}
                 justifyContent="space-between"
               >
-                <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-                  <FormControl size="small" sx={{ minWidth: 160 }}>
+                <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2, minWidth: 0, flex: 1 }}>
+                  <FormControl size="small" sx={{ flex: "1 1 9rem", minWidth: 0 }}>
                     <InputLabel>{t("filterSport")}</InputLabel>
                     <Select
                       value={filterSport}
@@ -501,7 +413,7 @@ export default function PublicGamesPage() {
                       ))}
                     </Select>
                   </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 160 }}>
+                  <FormControl size="small" sx={{ flex: "1 1 9rem", minWidth: 0 }}>
                     <InputLabel>{t("filterCity")}</InputLabel>
                     <Select
                       value={filterCity}
@@ -514,7 +426,7 @@ export default function PublicGamesPage() {
                       ))}
                     </Select>
                   </FormControl>
-                  <FormControl size="small" sx={{ minWidth: 140 }}>
+                  <FormControl size="small" sx={{ flex: "1 1 8rem", minWidth: 0 }}>
                     <InputLabel>{t("filterType")}</InputLabel>
                     <Select
                       value={filterType}
@@ -535,11 +447,13 @@ export default function PublicGamesPage() {
                       />
                     }
                     label={<Typography variant="body2">{t("filterHasSpots")}</Typography>}
+                    sx={{ m: 0 }}
                   />
-                </Stack>
+                </Box>
                 <ToggleButtonGroup
                   value={viewMode}
                   exclusive
+                  sx={{ flexShrink: 0, alignSelf: "flex-start", "& button": { minWidth: matchDay.touchTarget, minHeight: matchDay.touchTarget } }}
                   onChange={(_, v) => v && setViewMode(v)}
                   size="small"
                 >

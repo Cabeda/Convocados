@@ -23,6 +23,7 @@ import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GroupIcon from "@mui/icons-material/Group";
 import ArchiveIcon from "@mui/icons-material/Archive";
+import BlockIcon from "@mui/icons-material/Block";
 import UnarchiveIcon from "@mui/icons-material/Unarchive";
 import EmailIcon from "@mui/icons-material/Email";
 import { useT } from "~/lib/useT";
@@ -34,6 +35,7 @@ import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
 import { WebhookSettings } from "./event/WebhookSettings";
 import { EventReminderTimings } from "./event/EventReminderTimings";
+import { BannedUsersSection } from "./event/BannedUsersSection";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
 import type { ApiOperation } from "~/lib/api/client";
 import type { ApiOperations } from "~/lib/api/generated";
@@ -50,7 +52,10 @@ interface PrioritySettings {
 }
 
 interface Enrollment {
-  userId: string;
+  // Null when the priority GET withholds other players' account ids from a
+  // non-privileged caller; only the caller's own row (and every row for a
+  // privileged caller) carries a real id.
+  userId: string | null;
   name: string;
   source: string;
   optedIn: boolean;
@@ -59,7 +64,7 @@ interface Enrollment {
 }
 
 interface EligiblePlayer {
-  userId: string;
+  userId: string | null;
   name: string;
   attendanceRate: number;
   gamesInWindow: number;
@@ -70,7 +75,7 @@ interface PriorityData {
   settings: PrioritySettings;
   enrollments: Enrollment[];
   eligible: EligiblePlayer[];
-  ineligible: { userId: string; name: string; reason: string }[];
+  ineligible: { userId: string | null; name: string; reason: string }[];
   maxSlots: number;
 }
 
@@ -363,7 +368,10 @@ export default function EventSettingsPage({ eventId }: Props) {
     await savePrioritySetting({ priorityEnabled: enabled });
   };
 
-  const handleRemovePlayer = async (targetUserId: string) => {
+  const handleRemovePlayer = async (targetUserId: string | null) => {
+    // A withheld id cannot address a DELETE; the row hides its Remove control,
+    // and this guard keeps a null from ever reaching the URL.
+    if (!targetUserId) return;
     await apiRequest("DELETE /api/events/{id}/priority/{userId}", {
       params: { id: eventId, userId: targetUserId },
     }).catch(() => undefined);
@@ -564,7 +572,9 @@ export default function EventSettingsPage({ eventId }: Props) {
     );
   }
 
-  const myEnrollment = priorityData?.enrollments.find((e) => e.userId === userId);
+  const myEnrollment = userId
+    ? priorityData?.enrollments.find((e) => e.userId === userId)
+    : undefined;
 
   return (
     <ThemeModeProvider>
@@ -880,10 +890,21 @@ export default function EventSettingsPage({ eventId }: Props) {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {priorityData.enrollments.map((enrollment) => {
-                        const eligible = priorityData.eligible.find((e) => e.userId === enrollment.userId);
+                      {priorityData.enrollments.map((enrollment, enrollmentIndex) => {
+                        // Join by id when one is present; when the server withheld
+                        // it (null), match by name — but only when the name is unique
+                        // on both sides, so two same-named players never borrow each
+                        // other's rate. A null===null id join would show every such
+                        // row the first eligible player's rate.
+                        const nameIsUnique = priorityData.enrollments.filter((e) => e.name === enrollment.name).length === 1;
+                        const eligibleMatches = enrollment.userId
+                          ? priorityData.eligible.filter((e) => e.userId === enrollment.userId)
+                          : nameIsUnique
+                            ? priorityData.eligible.filter((e) => e.name === enrollment.name)
+                            : [];
+                        const eligible = eligibleMatches.length === 1 ? eligibleMatches[0] : undefined;
                         return (
-                          <TableRow key={enrollment.userId}>
+                          <TableRow key={`${enrollment.userId ?? enrollment.name}-${enrollmentIndex}`}>
                             <TableCell>
                               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                                 {enrollment.name}
@@ -910,7 +931,7 @@ export default function EventSettingsPage({ eventId }: Props) {
                             <TableCell>
                               {eligible ? `${Math.round(eligible.attendanceRate * 100)}%` : "—"}
                             </TableCell>
-                            {canEdit && (
+                            {canEdit && enrollment.userId && (
                               <TableCell>
                                 <Tooltip title={t("priorityRemovePlayer")}>
                                   <IconButton size="small" onClick={() => handleRemovePlayer(enrollment.userId)}>
@@ -934,8 +955,8 @@ export default function EventSettingsPage({ eventId }: Props) {
                 <Typography variant="caption" color="text.secondary">
                   {t("priorityPreview").replace("{n}", String(priorityData.eligible.length))}
                 </Typography>
-                {priorityData.eligible.map((p) => (
-                  <Box key={p.userId} sx={{ display: "flex", alignItems: "center", gap: 1, pl: 1 }}>
+                {priorityData.eligible.map((p, eligibleIndex) => (
+                  <Box key={`${p.userId ?? p.name}-${eligibleIndex}`} sx={{ display: "flex", alignItems: "center", gap: 1, pl: 1 }}>
                     <Typography variant="body2">{p.name}</Typography>
                     <Chip label={`${Math.round(p.attendanceRate * 100)}%`} size="small" color="success" variant="outlined" />
                     <Chip label={`${p.currentStreak} streak`} size="small" variant="outlined" />
@@ -1038,6 +1059,13 @@ export default function EventSettingsPage({ eventId }: Props) {
               </List>
             )}
           </Stack>
+        </SectionCard>
+      )}
+
+      {/* ── Banned users (owner only) ── */}
+      {isOwner && (
+        <SectionCard title={t("bannedUsers")} icon={<BlockIcon color="action" />}>
+          <BannedUsersSection eventId={eventId} />
         </SectionCard>
       )}
 

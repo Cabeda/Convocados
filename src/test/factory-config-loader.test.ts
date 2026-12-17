@@ -169,6 +169,11 @@ describe("applyFactoryEnvOverrides", () => {
 
   it("invalid override values fail loudly, naming the variable", () => {
     expect(() => applyFactoryEnvOverrides(base(), { FACTORY_CONCURRENT_CHANGES: "many" })).toThrow(/FACTORY_CONCURRENT_CHANGES/);
+    expect(() => applyFactoryEnvOverrides(base(), { FACTORY_ATTEMPTS_PER_TASK: "ten" })).toThrow(/FACTORY_ATTEMPTS_PER_TASK/);
+    expect(() => applyFactoryEnvOverrides(base(), { FACTORY_ATTEMPTS_PER_TASK: "2.5" })).toThrow(/FACTORY_ATTEMPTS_PER_TASK/);
+    expect(() => applyFactoryEnvOverrides(base(), { FACTORY_ATTEMPTS_PER_TASK: "0" })).toThrow(/FACTORY_ATTEMPTS_PER_TASK/);
+    expect(() => applyFactoryEnvOverrides(base(), { FACTORY_CONCURRENT_CHANGES: "0" })).toThrow(/FACTORY_CONCURRENT_CHANGES/);
+    expect(() => applyFactoryEnvOverrides(base(), { FACTORY_ISSUES_PER_DAY: "ten" })).toThrow(/FACTORY_ISSUES_PER_DAY/);
     expect(() => applyFactoryEnvOverrides(base(), { FACTORY_MODEL_CHAIN: "noslash" })).toThrow(/FACTORY_MODEL_CHAIN/);
     expect(() => applyFactoryEnvOverrides(base(), { FACTORY_MODEL: "noslash" })).toThrow(/FACTORY_MODEL/);
   });
