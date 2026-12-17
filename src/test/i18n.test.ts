@@ -202,6 +202,34 @@ describe("setStoredLocale", () => {
   });
 });
 
+describe("eloExplainer (OpenSkill)", () => {
+  const locales = ["en", "pt", "es", "fr", "de", "it"] as const;
+
+  it("every shipped locale describes the uncertainty-aware OpenSkill projection", () => {
+    for (const locale of locales) {
+      expect(translations[locale].eloExplainer, `eloExplainer (${locale})`).toContain("OpenSkill");
+    }
+  });
+
+  it("no shipped locale teaches a K= constant or calls the engine ELO", () => {
+    for (const locale of locales) {
+      const copy = translations[locale].eloExplainer;
+      expect(copy, `eloExplainer (${locale})`).not.toMatch(/K\s*=/);
+      expect(copy, `eloExplainer (${locale})`).not.toMatch(/\bELO\b/i);
+    }
+  });
+
+  it("an unshipped locale falls back to the corrected English explainer", () => {
+    // Server callers cast a stored device locale straight into createT; a
+    // locale we do not ship must degrade to the corrected English copy per key.
+    const t = createT("nl" as Locale);
+    expect(t("eloExplainer")).toBe(translations.en.eloExplainer);
+    expect(t("eloExplainer")).toContain("OpenSkill");
+    expect(t("eloExplainer")).not.toMatch(/K\s*=/);
+    expect(t("eloExplainer")).not.toMatch(/\bELO\b/i);
+  });
+});
+
 describe("random titles i18n coverage", () => {
   const supportedLocales: TitleLocale[] = ["en", "pt", "es", "fr", "de", "it"];
 

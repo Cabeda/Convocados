@@ -472,7 +472,7 @@ const es: TranslationKeys = {
   notifyKnowPlayer: "¿Conoces a {name}? Valóralo en menos de un minuto",
   editRating: "Editar",
   eloHowItWorks: "Cómo funciona el ELO",
-  eloExplainer: "La clasificación de habilidad se actualiza tras cada partido usando el sistema ELO. Ganas más puntos al vencer rivales más fuertes y pierdes más al perder contra más débiles. Jugadores nuevos (K=48) se estabilizan tras 6 partidos (K=32).",
+  eloExplainer: "Tu Rating es la proyección visible de una estimación oculta de OpenSkill que tiene en cuenta la incertidumbre. Los jugadores nuevos o poco conocidos cambian más rápido mientras el sistema los conoce, y luego se estabilizan a medida que gana certeza. Ganar a rivales más fuertes lo sube más; perder contra más débiles lo baja más.",
   eloTooltipRating: "Tu rating: {rating}",
   eloTooltipOpponent: "Media rival: {rating}",
   eloTooltipExpected: "Probabilidad de victoria: {pct}%",
