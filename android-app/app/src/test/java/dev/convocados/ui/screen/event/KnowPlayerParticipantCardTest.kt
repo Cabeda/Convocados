@@ -61,12 +61,15 @@ class KnowPlayerParticipantCardTest {
     }
 
     @Test
-    fun `the acknowledgement replaces the deck and can be dismissed`() {
+    fun `the VM finish state (no pair) still renders the acknowledgement and can be dismissed`() {
+        // answerKnowPlayer's finish branch sets knowNext = null and
+        // knowDoneAcknowledged = true — pair + acknowledgement is a state the
+        // ViewModel never produces, so drive the card with the real one.
         var dismissed = false
         composeRule.setContent {
             ConvocadosTheme {
                 KnowPlayerParticipantCard(
-                    next = pair,
+                    next = null,
                     busy = false,
                     doneAcknowledged = true,
                     onAnswer = {},
@@ -80,6 +83,25 @@ class KnowPlayerParticipantCardTest {
         composeRule.onNodeWithText("Done — thanks! Teams just got fairer.").assertExists()
         composeRule.onNodeWithText("Continue").performClick()
         assertEquals(true, dismissed)
+    }
+
+    @Test
+    fun `no pair and no acknowledgement renders nothing`() {
+        composeRule.setContent {
+            ConvocadosTheme {
+                KnowPlayerParticipantCard(
+                    next = null,
+                    busy = false,
+                    doneAcknowledged = false,
+                    onAnswer = {},
+                    onDismissDone = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("know_player_swipe_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Done — thanks! Teams just got fairer.").assertDoesNotExist()
     }
 
     @Test

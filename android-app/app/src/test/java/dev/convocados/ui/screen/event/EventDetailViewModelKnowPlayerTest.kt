@@ -153,6 +153,8 @@ class EventDetailViewModelKnowPlayerTest {
         advanceUntilIdle()
         vm.answerKnowPlayer(eventId, "candidate")
         advanceUntilIdle()
+        // The exact tuple KnowPlayerParticipantCardTest renders to prove the
+        // acknowledgement reaches the screen: no pair, but acknowledged.
         assertNull(vm.state.value.knowNext)
         assertTrue(vm.state.value.knowDoneAcknowledged)
 
@@ -263,6 +265,8 @@ class EventDetailViewModelKnowPlayerTest {
         assertEquals("Jay", vm.state.value.knowPreferred)
         assertTrue(vm.state.value.knowDoneAcknowledged)
         assertNull(vm.state.value.knowNext)
+        // Same finish tuple as the general queue, kept in the post-add panel:
+        // the second call site must render this acknowledgement with no pair.
 
         vm.dismissKnowPlayerOffer(eventId)
         advanceUntilIdle()

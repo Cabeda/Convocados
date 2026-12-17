@@ -20,19 +20,21 @@ import dev.convocados.ui.screen.rankings.KnowPlayerDeck
 /**
  * The participant-facing "who's stronger?" card. It reuses the Rankings swipe
  * deck and the shared `/know-player` endpoints: names and progress only, so raw
- * ratings stay owner/admin-only. The caller omits it entirely when no pair is
- * pending (signed out, ineligible, ratings off) — the same invisible-on-error
- * rule as the web component.
+ * ratings stay owner/admin-only. The caller composes it whenever the deck area
+ * is active, including the finish state where the ViewModel clears `next` but
+ * leaves a pending acknowledgement. With neither a pair nor an acknowledgement
+ * it renders nothing — the invisible-on-error rule as the web component.
  */
 @Composable
 fun KnowPlayerParticipantCard(
-    next: KnowPlayerNext,
+    next: KnowPlayerNext?,
     busy: Boolean,
     doneAcknowledged: Boolean,
     onAnswer: (String) -> Unit,
     onDismissDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (next == null && !doneAcknowledged) return
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -45,7 +47,7 @@ fun KnowPlayerParticipantCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 TextButton(onClick = onDismissDone) { Text(stringResource(R.string.continue_action)) }
-            } else {
+            } else if (next != null) {
                 Text(
                     stringResource(R.string.know_player_title, next.candidateName.orEmpty()),
                     style = MaterialTheme.typography.titleSmall,

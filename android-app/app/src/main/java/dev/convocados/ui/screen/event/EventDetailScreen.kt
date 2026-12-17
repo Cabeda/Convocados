@@ -2021,16 +2021,16 @@ fun EventDetailScreen(
                         // right under the header. A post-add offer owns the shared deck
                         // while it is up, so only the general queue renders here.
                         if (ds.knowPreferred == null) {
-                            ds.knowNext?.let { next ->
-                                KnowPlayerParticipantCard(
-                                    next = next,
-                                    busy = ds.knowBusy,
-                                    doneAcknowledged = ds.knowDoneAcknowledged,
-                                    onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
-                                    onDismissDone = { viewModel.dismissKnowPlayerDone() },
-                                    modifier = Modifier.padding(top = 12.dp),
-                                )
-                            }
+                            // Compose on the acknowledgement too: the finish state clears
+                            // knowNext, so a ?.let here would hide the "Done" payoff.
+                            KnowPlayerParticipantCard(
+                                next = ds.knowNext,
+                                busy = ds.knowBusy,
+                                doneAcknowledged = ds.knowDoneAcknowledged,
+                                onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
                         }
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2343,15 +2343,15 @@ fun EventDetailScreen(
                                         // Post-add deck: the player just added owns the shared deck,
                                         // inline so the field stays usable for the next name.
                                         if (ds.knowPreferred != null) {
-                                            ds.knowNext?.let { next ->
-                                                KnowPlayerParticipantCard(
-                                                    next = next,
-                                                    busy = ds.knowBusy,
-                                                    doneAcknowledged = ds.knowDoneAcknowledged,
-                                                    onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
-                                                    onDismissDone = { viewModel.dismissKnowPlayerDone() },
-                                                )
-                                            }
+                                            // Finish keeps knowPreferred until the panel closes, so the
+                                            // acknowledgement must render with a null pair here as well.
+                                            KnowPlayerParticipantCard(
+                                                next = ds.knowNext,
+                                                busy = ds.knowBusy,
+                                                doneAcknowledged = ds.knowDoneAcknowledged,
+                                                onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                                onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                            )
                                         }
                                         TextButton(
                                             onClick = { adding = false; viewModel.dismissKnowPlayerOffer(eventId) },
