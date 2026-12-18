@@ -59,13 +59,14 @@ const notificationPreferenceToggleNames = [
 const notificationPreferencesResponseSchema = {
   type: "object",
   // Both branches always answer the digest pair (a stored row, or the column default).
-  required: ["userId", ...notificationPreferenceToggleNames, "digestMode", "digestTime"],
+  required: ["userId", ...notificationPreferenceToggleNames, "digestMode", "digestTime", "digestTimezone"],
   properties: {
     id: { type: "string" },
     userId: { type: "string" },
     ...Object.fromEntries(notificationPreferenceToggleNames.map((name) => [name, { type: "boolean" }])),
     digestMode: { type: "boolean" },
     digestTime: { type: "string" },
+    digestTimezone: { type: ["string", "null"], description: "IANA zone the digest time was picked in; null for legacy rows" },
     createdAt: { type: "string" },
     updatedAt: { type: "string" },
   },
@@ -907,6 +908,28 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["userId"], properties: { userId: { type: "string" } } } } } },
         responses: { "200": { description: "Invite removed" }, ...errorResponses },
+      },
+    },
+    "/api/events/{id}/access/bans": {
+      get: {
+        summary: "List users banned from the event by its owner",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        responses: { "200": { description: "Bans" }, ...errorResponses },
+      },
+      post: {
+        summary: "Ban a user from the event by email or user ID (owner only; also removes them from the roster)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { email: { type: "string" }, userId: { type: "string" } } } } } },
+        responses: { "201": { description: "User banned" }, ...errorResponses },
+      },
+      delete: {
+        summary: "Lift a user's ban from the event (owner only)",
+        tags: ["Events"],
+        parameters: [eventIdParam],
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["userId"], properties: { userId: { type: "string" } } } } } },
+        responses: { "200": { description: "Ban removed" }, ...errorResponses },
       },
     },
     "/api/events/{id}/access/verify": {
@@ -2073,6 +2096,36 @@ export const openApiSpec = {
         responses: { "200": { description: "Up next + Discover" }, "401": { description: "Unauthorized" } },
       },
     },
+    "/api/me/lab-features": {
+      get: {
+        summary: "List per-user lab feature preferences and their effective state",
+        tags: ["Users"],
+        responses: { "200": { description: "Lab feature flags" }, ...errorResponses },
+      },
+      put: {
+        summary: "Toggle a lab feature for the signed-in user",
+        tags: ["Users"],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: {
+            type: "object",
+            required: ["name", "enabled"],
+            properties: {
+              name: { type: "string", enum: ["playerHome", "multiGroupJourney"] },
+              enabled: { type: "boolean" },
+            },
+          } } },
+        },
+        responses: { "200": { description: "Lab feature flag updated" }, ...errorResponses },
+      },
+    },
+    "/api/me/money": {
+      get: {
+        summary: "List the signed-in viewer's open payment shares across groups",
+        tags: ["Payments"],
+        responses: { "200": { description: "Open payment shares" }, ...errorResponses },
+      },
+    },
     "/api/me/follows": {
       post: {
         summary: "Unfollow an event for the current user",
@@ -2290,6 +2343,7 @@ export const openApiSpec = {
                   ),
                   digestMode: { type: "boolean" },
                   digestTime: { type: "string", description: "Digest time, HH:MM" },
+                  digestTimezone: { type: "string", description: "IANA time zone the digest time was picked in" },
                 },
               },
             },
@@ -2818,6 +2872,29 @@ export const openApiSpec = {
         tags: ["Admin"],
         parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         responses: { "200": { description: "User deleted" }, ...errorResponses },
+      },
+    },
+    "/api/admin/feature-flags": {
+      get: {
+        summary: "Admin list feature flags with their persisted state",
+        tags: ["Admin"],
+        responses: { "200": { description: "Feature flags" }, ...errorResponses },
+      },
+      put: {
+        summary: "Admin toggle a feature flag for the instance",
+        tags: ["Admin"],
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: {
+            type: "object",
+            required: ["name", "enabled"],
+            properties: {
+              name: { type: "string", enum: ["playerHome", "multiGroupJourney"] },
+              enabled: { type: "boolean" },
+            },
+          } } },
+        },
+        responses: { "200": { description: "Feature flag updated" }, ...errorResponses },
       },
     },
 

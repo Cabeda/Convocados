@@ -1403,7 +1403,7 @@ describe("isParticipant visibility rules (issue #658)", () => {
     });
     // Durable roll (ADR 0016): participation reads GamePayment, snapshot is residue.
     const game = await prisma.game.create({
-      data: { eventId: event.id, dateTime: history.dateTime, status: "played" },
+      data: { eventId: event.id, dateTime: history.dateTime, status: "played", createdAt: new Date(history.createdAt.getTime() - 1000) },
     });
     const ep = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Carol", userId: "u-carol" } });
     await prisma.gamePayment.create({

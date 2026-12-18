@@ -3,7 +3,9 @@ package dev.convocados.ui.screen.payments
 import dev.convocados.data.api.ApiException
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.OkResponse
+import dev.convocados.data.api.PayerCandidate
 import dev.convocados.data.api.PayerState
+import dev.convocados.data.api.PaymentConfigRequest
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -37,8 +39,11 @@ class PayerCardViewModelTest {
         payerName: String? = null,
         isPayer: Boolean = false,
         vacant: Boolean = false,
+        gameId: String? = "g1",
+        canManage: Boolean = false,
+        candidates: List<PayerCandidate> = emptyList(),
     ) = PayerState(
-        gameId = "g1",
+        gameId = gameId,
         mode = "tracked",
         hasCost = true,
         payerName = payerName,
@@ -46,6 +51,8 @@ class PayerCardViewModelTest {
         isRosterPlayer = true,
         canClaim = true,
         vacant = vacant,
+        canManage = canManage,
+        candidates = candidates,
     )
 
     @Test
@@ -179,5 +186,82 @@ class PayerCardViewModelTest {
         vm.claim("e1")
         advanceUntilIdle()
         coVerify(exactly = 1) { api.claimPayer("e1") }
+    }
+
+    // ── owner/admin payer picker (GH #2216) ───────────────────────────────────
+    private val managerCandidates = listOf(PayerCandidate("ep1", "Ana"), PayerCandidate("ep2", "Bruno"))
+
+    @Test
+    fun `an admin assigns another player by patching the game config`() = runTest {
+        coEvery { api.fetchPayer("e1") } returnsMany listOf(
+            state(canManage = true, candidates = managerCandidates),
+            state(payerName = "Bruno", canManage = true, candidates = managerCandidates),
+        )
+        coEvery { api.setPaymentConfig("e1", any()) } returns OkResponse()
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        vm.assign("e1", "ep2")
+        advanceUntilIdle()
+
+        coVerify {
+            api.setPaymentConfig(
+                "e1",
+                PaymentConfigRequest(gameId = "g1", mode = "tracked", payerEventPlayerId = "ep2"),
+            )
+        }
+        assertEquals("Bruno", vm.state.value?.payerName)
+        assertNull(vm.announcement.value) // naming someone else is not a self-claim
+        assertEquals(1, vm.assignGeneration.value)
+    }
+
+    @Test
+    fun `a refused assignment keeps the error, announces nothing and does not reload`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(canManage = true, candidates = managerCandidates)
+        coEvery { api.setPaymentConfig("e1", any()) } throws ApiException(403, "not allowed")
+
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        vm.assign("e1", "ep2")
+        advanceUntilIdle()
+
+        assertEquals("not allowed", vm.error.value)
+        assertNull(vm.announcement.value)
+        assertEquals(0, vm.assignGeneration.value)
+        coVerify(exactly = 1) { api.fetchPayer("e1") }
+    }
+
+    @Test
+    fun `a second assignment while one is in flight sends only one patch`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(canManage = true, candidates = managerCandidates)
+        coEvery { api.setPaymentConfig("e1", any()) } returns OkResponse()
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        vm.assign("e1", "ep2")
+        vm.assign("e1", "ep1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { api.setPaymentConfig("e1", any()) }
+        assertEquals(1, vm.assignGeneration.value)
+    }
+
+    @Test
+    fun `assigning without a game or a pick sends nothing`() = runTest {
+        coEvery { api.fetchPayer("e1") } returns state(gameId = null, canManage = true, candidates = managerCandidates)
+        val vm = PayerCardViewModel(api)
+        vm.load("e1")
+        advanceUntilIdle()
+
+        vm.assign("e1", "ep2")
+        vm.assign("e1", "")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { api.setPaymentConfig(any(), any()) }
     }
 }

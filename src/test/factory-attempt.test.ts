@@ -45,7 +45,7 @@ case "$1 $2" in
   "pr view")
     case "$*" in
       *"--json number"*) echo 1873 ;;
-      *) echo '{"comments":${JSON.stringify(comments)},"labels":[]}' ;;
+      *) if [ -n "$RAW_LEDGER" ]; then printf '%s' "$LEDGER_RAW"; else echo '{"comments":${JSON.stringify(comments)},"labels":[]}'; fi ;;
     esac
     ;;
   "pr comment") echo "HTTP 403: Resource not accessible by integration" >&2; exit ${commentExit} ;;
@@ -62,6 +62,17 @@ function runAttempt(...args: string[]) {
     encoding: "utf8",
     env: { ...process.env, GITHUB_REPOSITORY: "example/sports", GITHUB_RUN_ID: "99",
       FACTORY_ATTEMPT_REASON: "CI: FAILURE https://github.com/example/sports/actions/runs/7",
+      CALLS: join(dir, "calls"), PATH: `${binDir}:${process.env.PATH}` },
+  });
+}
+
+function runAttemptWithLedger(ledgerOutput: string) {
+  stubGh({ commentExit: 0 });
+  return spawnSync("node", ["scripts/factory/attempt.ts", "1873", "review", "--set"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, GITHUB_REPOSITORY: "example/sports", GITHUB_RUN_ID: "99",
+      RAW_LEDGER: "1", LEDGER_RAW: ledgerOutput,
       CALLS: join(dir, "calls"), PATH: `${binDir}:${process.env.PATH}` },
   });
 }
@@ -84,6 +95,16 @@ describe("recording an Attempt", () => {
     // gh's own message, not just the command line: a 403 that prints only the
     // invocation cost an hour of guessing on 2026-11-27.
     expect(result.stderr).toContain("HTTP 403");
+  });
+
+  it.each([["empty", ""], ["non-JSON", "HTTP 502: Bad Gateway"]])("exits 2 without writing or escalating on a %s ledger read", (_name, output) => {
+    const result = runAttemptWithLedger(output);
+    expect(result.status, "a failed ledger read must not look like a spent budget").toBe(2);
+    expect(result.stderr).toContain("cannot read the Attempt ledger");
+    const calls = readFileSync(join(dir, "calls"), "utf8");
+    expect(calls).not.toMatch(/^(?:pr|issue) comment/m);
+    expect(calls).not.toContain("--add-label");
+    expect(calls).not.toContain("needs-human");
   });
 
   it("exits 1, not 2, when the round spends the budget", () => {

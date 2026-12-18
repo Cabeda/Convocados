@@ -15,22 +15,49 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         id: app-token
         with:
           role: ${{ matrix.role }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
           legacy-id: ${{ vars.FACTORY_APP_ID }}
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
+      # The rules API needs Administration read, which the reviewer App token
+      # intentionally lacks (docs keep Administration off the App). The manual
+      # owner-dispatched setup check uses the owner token for that read only.
+      - name: Require an owner token for branch-rule validation
+        if: matrix.role == 'reviewer'
+        env:
+          OWNER_TOKEN: ${{ secrets.FACTORY_PAT }}
+        run: |
+          if [ -z "$OWNER_TOKEN" ]; then
+            echo "::error title=Owner token required::Set the FACTORY_PAT secret with repository administration read so the setup check can validate branch rules; the reviewer App token intentionally has no Administration permission."
+            exit 1
+          fi
       - name: Validate single-bot activation
         if: matrix.role == 'reviewer'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.FACTORY_PAT }}
           REVIEWER_APP_ID: ${{ steps.app-token.outputs.app-id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FACTORY_REVIEW_KEY: ${{ secrets.FACTORY_REVIEW_KEY }}
+          FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+          FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
         run: node scripts/factory/doctor.mjs

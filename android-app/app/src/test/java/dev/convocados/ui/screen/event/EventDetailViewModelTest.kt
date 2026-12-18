@@ -56,6 +56,9 @@ class EventDetailViewModelTest {
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        // The VM reads the session in load() for the participant seeding deck; a
+        // default keeps the unboxing of StateFlow.value well-typed in every test.
+        every { tokenStore.isAuthenticated } returns kotlinx.coroutines.flow.MutableStateFlow(false)
         // Default: loads succeed. Individual tests override for offline paths.
         coEvery { repository.refreshEventDetail(any()) } returns true
     }
@@ -928,6 +931,22 @@ class EventDetailViewModelTest {
         advanceUntilIdle()
 
         coVerify { repository.setPlayerPosition(eventId, "New Player", "GK") }
+    }
+
+    @Test
+    fun `reportError puts a refused reset on the same error seam as every other sheet mutation`() = runTest {
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        // state is stateIn(WhileSubscribed): it mirrors _state only while collected. Reading
+        // state.value without a subscriber returns the initial value, so collect it via turbine.
+        viewModel.state.test {
+            viewModel.reportError("Couldn't save the change. Check your connection and try again.")
+            advanceUntilIdle()
+            assertEquals("Couldn't save the change. Check your connection and try again.", expectMostRecentItem().error)
+            viewModel.dismissError()
+            advanceUntilIdle()
+            assertNull(expectMostRecentItem().error)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Ignore("MockK cannot handle kotlin.Result inline class — ClassCastException at runtime (pre-existing)")
@@ -1885,6 +1904,111 @@ class EventDetailViewModelTest {
             advanceUntilIdle()
             assertEquals(LiveScore(2, 0), expectMostRecentItem().liveScore)
             coVerify { api.incrementLiveScore(eventId, "one") }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a remote score change reaches the screen on a score refresh alone`() = runTest {
+        // Another phone scored. No local tap and no leave/reopen — just the foreground read.
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returnsMany listOf(LiveScore(1, 0), LiveScore(3, 1))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(3, 1), expectMostRecentItem().liveScore)
+            coVerify(exactly = 2) { api.fetchLiveScore(eventId) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a remote score reset reaches the screen on a score refresh alone`() = runTest {
+        // A scorer corrected the score back to zero from another device.
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returnsMany listOf(LiveScore(4, 2), LiveScore(0, 0))
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(4, 2), expectMostRecentItem().liveScore)
+
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(0, 0), expectMostRecentItem().liveScore)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a failed score refresh keeps the last score and shows no error`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        var reads = 0
+        coEvery { api.fetchLiveScore(eventId) } coAnswers {
+            reads++
+            if (reads == 1) LiveScore(2, 1) else throw java.io.IOException("offline")
+        }
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(2, 1), expectMostRecentItem().liveScore)
+
+            viewModel.refreshLiveScore(eventId)
+            advanceUntilIdle()
+            // A failed read emits nothing on purpose — assert the flow's current value, not a new item.
+            val after = viewModel.state.value
+            assertEquals(LiveScore(2, 1), after.liveScore)
+            assertNull(after.error)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a score read that began before a local tap lands is dropped`() = runTest {
+        // The background read started with the old score, the local tap landed a newer one, and the
+        // read's stale answer must not overwrite it when it finally arrives.
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val stalledRead = CompletableDeferred<LiveScore>()
+        var reads = 0
+        coEvery { api.fetchLiveScore(eventId) } coAnswers {
+            reads++
+            if (reads == 1) LiveScore(1, 0) else stalledRead.await()
+        }
+        coEvery { api.incrementLiveScore(eventId, "one") } returns LiveScore(5, 0)
+
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0), expectMostRecentItem().liveScore)
+
+            viewModel.refreshLiveScore(eventId) // starts before the tap, stalls
+            runCurrent()
+            viewModel.incrementLiveScore(eventId, "one")
+            advanceUntilIdle()
+            assertEquals(LiveScore(5, 0), expectMostRecentItem().liveScore)
+
+            stalledRead.complete(LiveScore(1, 0)) // pre-tap answer arrives late
+            advanceUntilIdle()
+            // The stale read is dropped without emitting — assert the flow's current value.
+            assertEquals(LiveScore(5, 0), viewModel.state.value.liveScore)
             cancelAndIgnoreRemainingEvents()
         }
     }

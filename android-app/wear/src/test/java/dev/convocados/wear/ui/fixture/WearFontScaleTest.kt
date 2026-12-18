@@ -21,6 +21,9 @@ import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import dev.convocados.wear.ui.screen.auth.AuthScreen
 import dev.convocados.wear.ui.screen.auth.AuthUiState
 import dev.convocados.wear.ui.screen.auth.AuthViewModel
+import dev.convocados.wear.ui.screen.games.GamesScreen
+import dev.convocados.wear.ui.screen.games.GamesUiState
+import dev.convocados.wear.ui.screen.games.GamesViewModel
 import dev.convocados.wear.ui.screen.history.HistoryRow
 import dev.convocados.wear.ui.screen.history.HistoryScreen
 import dev.convocados.wear.ui.screen.history.HistoryUiState
@@ -62,8 +65,9 @@ import org.robolectric.annotation.GraphicsMode
  * the ones with no fixture at all (Teams, Auth, MVP), and bounds the reviewer
  * could see were overlays painting over each other (offline status under the
  * clock). This sweep renders every screen at fontScale 1.0 and 2.0 on the
- * smallest round display and a square one, and asserts the two invariants a
- * reviewer checks visually:
+ * 227dp stress case, the 320dp shipping minimum and a square display. Round
+ * captures at 390dp cover screens whose existing images used replica content
+ * or were absent. The sweep asserts these visual invariants:
  *
  * 1. No text node lies (even partly) outside the display horizontally.
  *    Vertically only fixed (non-scroll) screens are held to it — on a list a
@@ -160,6 +164,99 @@ class WearFontScaleTest {
     @Config(qualifiers = "w227dp-h227dp-round")
     fun mvpSmallRound() = sweep("mvp", scrollable = true, golden = "small_round_mvp_font", sentinel = "Vote for MVP", scrollTo = "Almeida") { mvp() }
 
+    // ── Smallest supported round display ─────────────────────────────────
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun gamesSmallestSupportedRound() =
+        sweepSmallestSupportedRound("games", "Friday Futsal", scrollTo = "History") { games() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun historySmallestSupportedRound() =
+        sweepSmallestSupportedRound("history", "Friday Futsal at the Sports Hall", scrollTo = "United") { history() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun liveScoreSmallestSupportedRound() =
+        sweepSmallestSupportedRound("live_score", "Northside", allowOverflow = { it == "Northside" || it == "Riverside" }) {
+            liveScore()
+        }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun quickScoreSmallestSupportedRound() =
+        sweepSmallestSupportedRound("quick_score", "Team 1", allowOverflow = { it == "Team 1" || it == "Team 2" }) {
+            quickScore()
+        }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun quickSetupSmallestSupportedRound() =
+        sweepSmallestSupportedRound("quick_setup", "Standard", scrollTo = "Start") { quickSetup() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun quickSaveSmallestSupportedRound() =
+        sweepSmallestSupportedRound("quick_save", "Score 1 - 0", scrollTo = "Done") { quickSave() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun addPlayerSmallestSupportedRound() =
+        sweepSmallestSupportedRound("add_player", "Bernardo Maria Silva Carvalho e Sousa", scrollTo = "Done") { addPlayer() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun teamsSmallestSupportedRound() =
+        sweepSmallestSupportedRound("teams", "Real Sporting Clube de Braga", scrollTo = "Kick off now") { teams() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun authSmallestSupportedRound() =
+        sweepSmallestSupportedRound("auth", "Convocados", scrollTo = "Quick Game") { auth() }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp-round")
+    fun mvpSmallestSupportedRound() =
+        sweepSmallestSupportedRound("mvp", "Vote for MVP", scrollTo = "Almeida") { mvp() }
+
+    // ── Production screens missing from the 390dp round coverage ─────────
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun gamesRound() =
+        sweep("games", scrollable = true, golden = "round_games_font", sentinel = "Friday Futsal", scrollTo = "History") {
+            games()
+        }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun historyRound() =
+        sweep("history", scrollable = true, golden = "round_history_font", sentinel = "Friday Futsal at the Sports Hall", scrollTo = "United") {
+            history()
+        }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun teamsRound() =
+        sweep("teams", scrollable = true, golden = "round_teams_font", sentinel = "Real Sporting Clube de Braga", scrollTo = "Kick off now") {
+            teams()
+        }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun authRound() =
+        sweep("auth", scrollable = true, golden = "round_auth_font", sentinel = "Convocados", scrollTo = "Quick Game") {
+            auth()
+        }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun mvpRound() =
+        sweep("mvp", scrollable = true, golden = "round_mvp_font", sentinel = "Vote for MVP", scrollTo = "Almeida") {
+            mvp()
+        }
+
     // ── Square display ───────────────────────────────────────────────────
 
     @Test
@@ -225,6 +322,22 @@ class WearFontScaleTest {
      * set summary header) — everything else must lay out
      * with no visual overflow.
      */
+    private fun sweepSmallestSupportedRound(
+        screen: String,
+        sentinel: String,
+        scrollTo: String? = null,
+        allowOverflow: (String) -> Boolean = { false },
+        content: @Composable () -> Unit,
+    ) = sweep(
+        screen = screen,
+        scrollable = scrollTo != null,
+        golden = "smallest_round_${screen}_font",
+        sentinel = sentinel,
+        scrollTo = scrollTo,
+        allowOverflow = allowOverflow,
+        content = content,
+    )
+
     private fun sweep(
         screen: String,
         scrollable: Boolean,
@@ -377,11 +490,22 @@ class WearFontScaleTest {
     // ── Screen fixtures ──────────────────────────────────────────────────
 
     @Composable
-    private fun games() = WearGamesFixtureContent(
-        games = WearFixtures.games,
-        pendingSyncCount = 1,
-        now = WearFixtures.now,
-    )
+    private fun games() {
+        val viewModel = mockk<GamesViewModel>(relaxed = true)
+        // A cached game stays ended regardless of when Roborazzi runs.
+        val cachedGames = WearFixtures.games.map { it.copy(dateTime = "2000-01-01T10:00:00Z") }
+        val suggestedGame = cachedGames.first()
+        every { viewModel.uiState } returns MutableStateFlow(
+            GamesUiState(
+                games = cachedGames,
+                suggestedGameId = suggestedGame.id,
+                canScoreGameIds = setOf(suggestedGame.id),
+                isLoading = false,
+                pendingSyncCount = 1,
+            ),
+        )
+        GamesScreen(viewModel = viewModel, onGameSelected = {}, onSignOut = {}, showVersion = false)
+    }
 
     @Composable
     private fun history() {
@@ -539,7 +663,7 @@ class WearFontScaleTest {
             ),
         )
         every { viewModel.isAuthenticated } returns MutableStateFlow(false)
-        AuthScreen(onAuthenticated = {}, viewModel = viewModel)
+        AuthScreen(onAuthenticated = {}, viewModel = viewModel, showVersion = false)
     }
 
     @Composable

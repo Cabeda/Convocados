@@ -16,4 +16,9 @@ object MatchDayTokens {
     const val DARK_ON_CONTAINER = 0xFFC7F1D8
     const val RADIUS = 28
     const val INSET = 20
+    const val CARD_RADIUS = 16
+    const val CARD_INSET = 16
+    const val CARD_GAP = 8
+    const val CARD_GRID_MIN = 256
+    const val TOUCH_TARGET = 48
 }

@@ -230,6 +230,13 @@ describe("CreateEventForm — quick-add density", () => {
     expect(screen.getByText(/More options/i)).toBeInTheDocument();
   });
 
+  it("prefills venue/max players and falls back to football when the prefill sport is unknown", () => {
+    renderWithTheme(<CreateEventForm quick prefill={{ sport: "unknown-sport", maxPlayers: 8, location: "Central Park" }} />);
+    expect(screen.getByLabelText(/Location/i)).toHaveValue("Central Park");
+    expect(screen.getByLabelText(/Max players/i)).toHaveValue(8);
+    expect(screen.getAllByText(/Football 5v5/).length).toBeGreaterThan(0);
+  });
+
   it("submits unchanged from quick mode", async () => {
     const user = userEvent.setup();
     setupSubmission("quick-event");

@@ -683,7 +683,8 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     expect(run("Is this head still current?")).toContain("headRefOid");
     expect(run("Is this head still current?")).toContain("set -euo pipefail");
     const review = steps.find((s) => s.name === "Review the Change") as { if?: string } | undefined;
-    expect(review?.if ?? "").toContain("steps.current.outputs.current");
+    expect(String(review?.if ?? "").replace(/\s+/g, " ").trim(), "reviewer agent re-checks paused at step time")
+      .toBe("vars.FACTORY_PAUSED != 'true' && (github.event_name != 'pull_request' || steps.current.outputs.current == 'true')");
 
     // The pre-run skip leaves no body, so the marker must be written by the
     // guard itself — otherwise the signing step exits at its missing-body check
@@ -692,6 +693,15 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     // A push during the agent step must drop the post rather than sign the
     // newer head with a review of the older tree, and must not fail the check.
     const published = reviewer().jobs?.publish?.steps ?? [];
+    const publishJob = reviewer().jobs?.publish as unknown as { if?: string } | undefined;
+    expect(String(publishJob?.if ?? "").replace(/\s+/g, " ").trim(), "publish job re-checks paused")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''");
+    const signStep = published.find((s) => s.name === "Sign and post the review") as unknown as { if?: string } | undefined;
+    expect(String(signStep?.if ?? "").replace(/\s+/g, " ").trim(), "sign step re-checks paused at step time")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true'");
+    const checkStep = published.find((s) => s.name === "Publish current-head review check") as unknown as { if?: string } | undefined;
+    expect(String(checkStep?.if ?? "").replace(/\s+/g, " ").trim(), "publish-check step re-checks paused at step time")
+      .toBe("always() && vars.FACTORY_PAUSED != 'true' && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''");
     const sign = String((published.find((s) => s.name === "Sign and post the review") as { run?: string })?.run ?? "");
     expect(sign).toContain("superseded");
     expect(sign.indexOf(".factory-review/superseded")).toBeLessThan(sign.indexOf('if [ ! -s "$body" ]'));
@@ -772,39 +782,419 @@ describe("a review is bounded by minutes that buy a verdict", () => {
     }
   });
 
-  it("every Mordecai action pin is the same SHA, tag and ref (no mixed-version jobs)", () => {
-    const PIN_SHA = "6d94d24803fdf35804b9d2066191fcb57e3f538b";
-    const PIN_TAG = "v1.15.0";
+  const MORDECAI_PIN = "b23021c7f6d531aa623688044f2c4faa34de308f";
+
+  it("every Mordecai action pin is the same immutable revision (no mixed-version jobs)", () => {
+    const ACTIONS = ["factory-runtime", "factory-token"];
+    let pinCount = 0;
     for (const file of workflowFiles) {
       const raw = readFileSync(join(workflowsDir, file), "utf8");
-      // Raw scan: YAML comments are not parsed values, so pin comments are
-      // checked textually — every Mordecai pin carries this SHA, and any
-      // version comment present names this tag.
-      for (const match of raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@([0-9a-f]{40})(?:\s+#\s+(v[\d.]+))?/g)) {
-        expect(match[1], `${file} pin sha`).toBe(PIN_SHA);
-        if (match[2]) expect(match[2], `${file} pin comment`).toBe(PIN_TAG);
+      // Scan raw action refs as well as parsed jobs so case changes or
+      // unexpected reusable workflow names cannot evade the pin assertion.
+      for (const match of raw.matchAll(/^[ \t]*(?:- )?uses:\s*(Cabeda\/mordecai\/\S+)(?:\s+#.*)?\s*$/gim)) {
+        expect(match[1], `${file} mordecai uses pin`).toMatch(
+          new RegExp(`^Cabeda/mordecai/\\.github/actions/(${ACTIONS.join("|")})@${MORDECAI_PIN}$`),
+        );
       }
+      pinCount += [...raw.matchAll(/Cabeda\/mordecai\/\.github\/actions\/[a-z-]+@[0-9a-f]{40}/gi)].length;
       const doc = parse(raw) as Workflow;
       for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const jobUses = (job as { uses?: string }).uses;
+        if (jobUses?.toLowerCase().startsWith("cabeda/mordecai/")) {
+          const action = jobUses.split("/").pop()?.split("@")[0];
+          expect(ACTIONS, `${file} ${jobName} job action name`).toContain(action);
+          expect(jobUses, `${file} ${jobName} job pin`).toBe(`Cabeda/mordecai/.github/actions/${action}@${MORDECAI_PIN}`);
+        }
         for (const step of job.steps ?? []) {
-          if (!step.uses?.startsWith("Cabeda/mordecai/")) continue;
+          if (!step.uses?.toLowerCase().startsWith("cabeda/mordecai/")) continue;
+          const action = step.uses.split("/").pop()?.split("@")[0];
+          expect(ACTIONS, `${file} ${jobName} action name`).toContain(action);
+          // Input shape pins the action kind: a pairwise runtime<->token swap
+          // keeps counts and well-formedness, so role/ref inputs decide.
+          if (step.with?.role !== undefined) expect(action, `${file} ${jobName} role step mints a token`).toBe("factory-token");
+          if (step.with?.ref !== undefined) expect(action, `${file} ${jobName} ref step materializes runtime`).toBe("factory-runtime");
           expect(step.uses, `${file} ${jobName} pin`).toBe(
-            `Cabeda/mordecai/.github/actions/${step.uses.split("/").pop()?.split("@")[0]}@${PIN_SHA}`,
+            `Cabeda/mordecai/.github/actions/${action}@${MORDECAI_PIN}`,
           );
           const ref = step.with?.ref;
           if (step.uses?.includes("factory-runtime")) {
             // The action's ref defaults to floating v1: a runtime step
             // without it silently materializes the latest v1.x tree.
-            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(PIN_TAG);
+            expect(String(ref), `${file} ${jobName} runtime ref input`).toBe(MORDECAI_PIN);
           } else if (ref !== undefined) {
-            expect(String(ref), `${file} ${jobName} ref input`).toBe(PIN_TAG);
+            expect(String(ref), `${file} ${jobName} ref input`).toBe(MORDECAI_PIN);
           }
         }
       }
     }
+    expect(pinCount, "the pin scans matched the expected population of pins").toBe(71);
+    // Per-action populations: swapping factory-runtime <-> factory-token on a
+    // step must fail even though the extracted-name expectation would pass.
+    const allRaw = workflowFiles.map(file => readFileSync(join(workflowsDir, file), "utf8")).join("\n");
+    expect([...allRaw.matchAll(/factory-runtime@/g)]).toHaveLength(53);
+    expect([...allRaw.matchAll(/factory-token@/g)]).toHaveLength(18);
     for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
-      expect(readFileSync(join(repoRoot, script), "utf8"), script).toContain(`MORDECAI_REF=${PIN_TAG}`);
+      const source = readFileSync(join(repoRoot, script), "utf8");
+      expect([...source.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1]), `${script} MORDECAI_REF`).toEqual([MORDECAI_PIN]);
     }
+  });
+
+  it("materialized runtime HEAD equals the pinned SHA", () => {
+    const runtime = join(repoRoot, ".factory-runtime");
+    // Read .git/HEAD directly: `git -C` would discover the parent repo if the
+    // runtime clone were momentarily absent, masking a missing materialization.
+    const gitHead = readFileSync(join(runtime, ".git/HEAD"), "utf8").trim();
+    const head = gitHead.startsWith("ref:")
+      ? readFileSync(join(runtime, ".git", gitHead.slice("ref:".length).trim()), "utf8").trim()
+      : gitHead;
+    expect(head).toBe(MORDECAI_PIN);
+    // CI materializes via the factory-runtime action (no marker); the local
+    // bootstrap scripts write .mordecai-ref. When present it must agree.
+    const marker = join(runtime, ".mordecai-ref");
+    if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe(MORDECAI_PIN);
+  });
+
+  it("every runtime step binds the FACTORY_* variables its script reads (config-combination parity)", async () => {
+    // The runtime reads deployment configuration from env with code defaults,
+    // so an unbound variable silently falls back instead of failing — the
+    // deliver steps ran for releases with FACTORY_RUNTIME_SHA bound nowhere,
+    // and decisions resolved the default blocked label while the park honoured
+    // the configured one. Enumerate the combinations that matter: each script
+    // × the variables it reads must be bound at workflow, job, or step level.
+    const required: Record<string, string[]> = {
+      "admission.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
+      "decisions.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_RUNTIME_SHA", "FACTORY_ATTEMPTS_PER_TASK"],
+      "deliver.ts": ["FACTORY_RUNTIME_SHA", "FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"],
+      "blocked-nudge.ts": ["FACTORY_BLOCKED_LABEL"],
+      "backlog-report.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "attempt.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
+      "issue-attempt.ts": ["FACTORY_ATTEMPTS_PER_TASK", "FACTORY_ISSUES_PER_DAY"],
+      "housekeep.ts": ["FACTORY_ATTEMPTS_PER_TASK"],
+      "factory-merge-run.ts": ["FACTORY_BLOCKED_LABEL"],
+      "automerge-run.ts": ["FACTORY_BLOCKED_LABEL"],
+      "next-fix.ts": ["FACTORY_BLOCKED_LABEL", "FACTORY_ATTEMPTS_PER_TASK"],
+      "next-issue.ts": ["FACTORY_BLOCKED_LABEL"],
+      "intake.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "triage.ts": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "doctor.mjs": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL"],
+      "next-review.ts": ["FACTORY_REVIEW_APP_ID"],
+      "wake.sh": ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_MAX_IN_FLIGHT", "FACTORY_ACTIVE_HOURS", "FACTORY_LEASE_TTL_HOURS", "FACTORY_RISK_LABELS"],
+    };
+    let checked = 0;
+    for (const file of workflowFiles) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        env?: Record<string, unknown>;
+        jobs?: Record<string, { env?: Record<string, unknown>; steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+      };
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (typeof step.run !== "string") continue;
+          // Nearest-scope effective values: a job/step binding shadows the
+          // workflow one, and a swapped or hard-coded value must fail here,
+          // not silently default in the runtime.
+          const bound = new Map<string, unknown>([
+            ...Object.entries(doc.env ?? {}),
+            ...Object.entries(job.env ?? {}),
+            ...Object.entries(step.env ?? {}),
+          ]);
+          for (const [script, vars] of Object.entries(required)) {
+            const invocations = script === "admission.ts"
+              ? step.run.split("\n").filter(line => /node\s+scripts\/factory\/admission\.ts/.test(line))
+              : step.run.includes(`scripts/factory/${script}`) ? [script] : [];
+            if (invocations.length === 0) continue;
+            checked++;
+            // Claim/release/verify read only the queue + lease inputs; the
+            // admission decision itself consumes the full limits set. The
+            // reduced set applies only when every invocation in the step is
+            // a claim/release/verify.
+            const effective = script === "admission.ts" && invocations.every(line => /--(claim|release|verify)\b/.test(line))
+              ? ["FACTORY_READY_LABEL", "FACTORY_BLOCKED_LABEL", "FACTORY_LEASE_TTL_HOURS"]
+              : vars;
+            for (const variable of effective) {
+              // FACTORY_REVIEW_APP_ID is the picker-facing name for the same
+              // repository variable that mints the reviewer App token.
+              const expectedSource = variable === "FACTORY_REVIEW_APP_ID" ? "FACTORY_APP_ID" : variable;
+              expect(bound.get(variable), `${file} ${jobName} ${script} binds ${variable} from vars`).toBe(`\${{ vars.${expectedSource} }}`);
+            }
+          }
+        }
+      }
+    }
+    expect(checked, "the parity scan matched the expected step population").toBe(27);
+    // The decisions pick trigger must honour the configured blocked label:
+    // a dropped fallback silently stops wakeups on the default config.
+    const decisions = readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8").replace(/\s+/g, " ");
+    expect(decisions).toContain("github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked')");
+    expect(decisions).toContain("github.event.label.name == 'needs-human'");
+    expect(decisions).toContain("vars.FACTORY_PAUSED != 'true'");
+    const decisionsDoc = parse(readFileSync(join(workflowsDir, "factory-decisions.yml"), "utf8")) as unknown as {
+      jobs: Record<string, { if?: string; steps?: Array<{ run?: string; if?: string; env?: Record<string, unknown>; "continue-on-error"?: unknown }> }>;
+    };
+    const squeeze = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+    // Exact expressions: a leading && swapped to || survives a substring pin
+    // while letting pick/triage/decide run when paused, and always() ||
+    // !cancelled() lets a cancelled run dispatch.
+    expect(squeeze(decisionsDoc.jobs.pick?.if), "pick job gate starts exactly !paused && app")
+      .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && (github.event_name != 'issue_comment' || (github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, '/factory resume') || contains(github.event.comment.body, '/factory agree') || (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))) && ((github.event_name != 'issues' && github.event_name != 'pull_request_target') || github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked') || github.event.label.name == 'needs-human')");
+    expect(squeeze(decisionsDoc.jobs.triage?.if), "triage job gate starts exactly !paused && app")
+      .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.comment.user.type != 'Bot' && (contains(github.event.comment.body, '/factory agree') || (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))))");
+    expect(squeeze(decisionsDoc.jobs.decide?.if), "decide job gate is exactly !paused && targets")
+      .toBe("vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'");
+    expect(squeeze(decisionsDoc.jobs.wake?.if), "wake job gate is exactly always && !cancelled && targets")
+      .toBe("always() && !cancelled() && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'");
+    // The decide step re-checks paused at step time: a pause flipped in while
+    // the leg was queued or minting its token must not mutate.
+    const decideJobSteps = decisionsDoc.jobs.decide?.steps ?? [];
+    const decideStep = decideJobSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts"));
+    expect(squeeze(decideStep?.if), "decide decisions step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
+    const triageSteps = decisionsDoc.jobs.triage?.steps ?? [];
+    const triageStep = triageSteps.find(step => typeof step.run === "string" && step.run.includes("scripts/factory/triage.ts"));
+    expect(squeeze(triageStep?.if), "triage offers step paused guard").toBe("vars.FACTORY_PAUSED != 'true'");
+    // Every decisions job fails closed when the materialized runtime HEAD
+    // disagrees with the stamped pin variable (or it is unset): code and
+    // marker revision must come from one source.
+    const verifyRuns = new Set<string>();
+    for (const jobName of ["pick", "triage", "decide", "wake"]) {
+      const steps = decisionsDoc.jobs[jobName]?.steps ?? [];
+      const verifyAt = steps.findIndex(step => step.run?.includes("git -C .factory-runtime rev-parse HEAD"));
+      const consumerAt = steps.findIndex(step => typeof step.run === "string" &&
+        (step.run.includes("decisions.ts") || step.run.includes("triage.ts")));
+      expect(verifyAt, `${jobName} verifies the materialized pin`).toBeGreaterThan(-1);
+      expect(steps[verifyAt]?.run).toContain('exit 1');
+      expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${jobName} verify step binds the pin var`)
+        .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+      expect(consumerAt === -1 || verifyAt < consumerAt, `${jobName} verifies before its consumer step`).toBe(true);
+      verifyRuns.add(String(steps[verifyAt]?.run ?? ""));
+    }
+    expect(verifyRuns.size, "all four verify copies are identical").toBe(1);
+    // Deliver jobs (live and dormant) verify before deliver.ts stamps markers,
+    // with copies identical to the decisions verify step.
+    for (const file of ["factory-issue.yml", "factory-fix.yml"]) {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ run?: string; env?: Record<string, unknown> }> }>;
+      };
+      const deliverJob = Object.values(doc.jobs).find(job =>
+        (job.steps ?? []).some(step => step.run === "node scripts/factory/deliver.ts"));
+      const dSteps = deliverJob?.steps ?? [];
+      const dVerify = dSteps.findIndex(step => step.run?.includes("git -C .factory-runtime rev-parse HEAD"));
+      const dDeliver = dSteps.findIndex(step => step.run === "node scripts/factory/deliver.ts");
+      expect(dVerify, `${file} deliver job verifies the pin`).toBeGreaterThan(-1);
+      expect(dVerify).toBeLessThan(dDeliver);
+      expect(String(dSteps[dVerify]?.run ?? "")).toContain("exit 1");
+      expect(dSteps[dVerify]?.env?.FACTORY_RUNTIME_SHA, `${file} deliver verify binds the pin var`)
+        .toBe("${{ vars.FACTORY_RUNTIME_SHA }}");
+      expect(String(dSteps[dVerify]?.run ?? ""), `${file} deliver verify copy matches decisions copies`)
+        .toBe([...verifyRuns][0]);
+    }
+    {
+      // Execute one deliver verify copy in a fixture repo: unset/mismatch fail, match passes.
+      const doc = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ run?: string }> }>;
+      };
+      const deliverJob = Object.values(doc.jobs).find(job =>
+        (job.steps ?? []).some(step => step.run === "node scripts/factory/deliver.ts"));
+      const verifyRun = String((deliverJob?.steps ?? []).find(step => step.run?.includes("rev-parse HEAD"))?.run ?? "");
+      const dir = mkdtempSync(join(tmpdir(), "factory-deliver-verify-"));
+      try {
+        const runtime = join(dir, ".factory-runtime");
+        mkdirSync(runtime, { recursive: true });
+        const { execFileSync: runGit, spawnSync: runShell2 } = await import("node:child_process");
+        // A pre-push hook exports GIT_DIR; without scrubbing, fixture commits
+        // land on the caller's branch instead of the fixture repo.
+        const scrubbedGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+        runGit("git", ["init", "-q", "-b", "main", runtime], { cwd: runtime, env: scrubbedGitEnv });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime, env: scrubbedGitEnv });
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { cwd: runtime, encoding: "utf8", env: scrubbedGitEnv }).toString().trim();
+        const runDeliverPin = (pin: string) => runShell2("bash", ["-euc", verifyRun], {
+          cwd: dir, encoding: "utf8", env: { ...scrubbedGitEnv, FACTORY_RUNTIME_SHA: pin },
+        });
+        expect(runDeliverPin("").status, "deliver verify unset pin fails closed").not.toBe(0);
+        expect(runDeliverPin("b".repeat(40)).status, "deliver verify mismatch fails closed").not.toBe(0);
+        expect(runDeliverPin(realHead).status, "deliver verify match passes").toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    {
+      const mergeDoc = parse(readFileSync(join(workflowsDir, "factory-merge.yml"), "utf8")) as unknown as {
+        jobs: { merge: { if?: string; steps?: Array<{ name?: string; if?: string }> } };
+      };
+      expect(squeeze(mergeDoc.jobs.merge.if), "merge job paused conjunct is exact")
+        .toBe("vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != ''");
+      const mergeStep = (mergeDoc.jobs.merge.steps ?? []).find(s => s.name === "Merge the eligible Changes");
+      expect(squeeze(mergeStep?.if), "merge step re-checks paused at step time")
+        .toBe("vars.FACTORY_PAUSED != 'true'");
+      const fixDoc = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as unknown as {
+        jobs: Record<string, { if?: string }>;
+      };
+      expect(squeeze(fixDoc.jobs.kick?.if), "kick job paused/event predicate is exact").toBe(
+        "always() && !cancelled() && vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && (needs.pick.outputs.pr != '' || (github.event_name == 'pull_request_review' && contains(github.event.review.body, '<!-- factory:findings -->')) || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && (contains(github.event.comment.body, '<!-- factory:findings -->') || (github.event.comment.user.type != 'Bot' && vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG)))) || (github.event_name == 'check_suite' && github.event.check_suite.conclusion == 'failure' && startsWith(github.event.check_suite.head_branch, 'factory/') && github.event.check_suite.pull_requests[0] != null) )",
+      );
+      expect(squeeze(fixDoc.jobs.ledger?.if)).toBe(
+        "vars.FACTORY_PAUSED != 'true' && vars.FACTORY_APP_ID != '' && vars.FACTORY_MODEL != '' && inputs.pr != '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
+      );
+    }
+    // Every job that materializes the runtime verifies its materialized HEAD
+    // against the stamped pin before any consumer runs; the copy is identical
+    // and must not be weakened with continue-on-error.
+    {
+      let materializingJobs = 0;
+      const globalRuns = new Set<string>();
+      for (const file of workflowFiles) {
+        const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+          jobs?: Record<string, { steps?: Array<{ name?: string; uses?: string; run?: string; env?: Record<string, unknown>; if?: string; "continue-on-error"?: unknown }> }>;
+        };
+        for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+          const steps = job.steps ?? [];
+          const runtimeAt = steps.findIndex(step => typeof step.uses === "string" && step.uses.includes("Cabeda/mordecai/.github/actions/factory-runtime@"));
+          if (runtimeAt === -1) continue;
+          materializingJobs += 1;
+          const verifyAt = steps.findIndex(step => typeof step.run === "string" && step.run.includes("git -C .factory-runtime rev-parse HEAD"));
+          expect(verifyAt, `${file} ${jobName} verifies the materialized pin`).toBeGreaterThan(runtimeAt);
+          expect(steps[verifyAt]?.["continue-on-error"], `${file} ${jobName} verify cannot be softened`).not.toBe(true);
+          expect(steps[verifyAt]?.if, `${file} ${jobName} verify has no skip condition`).toBeUndefined();
+          expect(steps[verifyAt]?.env?.FACTORY_RUNTIME_SHA, `${file} ${jobName} verify binds the pin var`)
+            .toBe(file === "test.yml"
+              ? `\${{ github.event_name == 'pull_request' && '${MORDECAI_PIN}' || vars.FACTORY_RUNTIME_SHA }}`
+              : "${{ vars.FACTORY_RUNTIME_SHA }}");
+          expect(String(steps[verifyAt]?.run ?? ""), `${file} ${jobName} verify fails closed`).toContain("exit 1");
+          const consumerAt = steps.findIndex((step, index) => index > runtimeAt && index !== verifyAt &&
+            ((typeof step.run === "string" && /(scripts\/factory|\.factory-runtime)/.test(step.run)) ||
+             JSON.stringify(step).includes("scripts/factory")));
+          expect(consumerAt === -1 || verifyAt < consumerAt, `${file} ${jobName} verifies before its consumer`)
+            .toBe(true);
+          globalRuns.add(String(steps[verifyAt]?.run ?? ""));
+        }
+      }
+      expect(materializingJobs, "every materializing job was checked").toBe(53);
+      expect(globalRuns.size, "every verify copy is identical").toBe(1);
+    }
+    // Mutating janitor/automerge/sweep steps re-check paused at step time.
+    const guardOf = (file: string, stepName: string) => {
+      const doc = parse(readFileSync(join(workflowsDir, file), "utf8")) as unknown as {
+        jobs: Record<string, { steps?: Array<{ name?: string; if?: string; run?: string }> }>;
+      };
+      for (const job of Object.values(doc.jobs)) {
+        const step = (job.steps ?? []).find(s => s.name === stepName);
+        if (step) return step;
+      }
+      return undefined;
+    };
+    for (const [file, name] of [
+      ["factory-janitor.yml", "Nudge Blocked Issues that have waited seven days"],
+      ["factory-janitor.yml", "Reconcile queue state"],
+      ["factory-janitor.yml", "Housekeeping"],
+      ["factory-automerge.yml", "Arm auto-merge on eligible dependency bumps"],
+      ["factory-sweep.yml", "Sweep the open Changes"],
+    ] as const) {
+      expect(guardOf(file, name)?.if, `${file} ${name} step-time paused guard`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    {
+      const dir = mkdtempSync(join(tmpdir(), "factory-pin-verify-"));
+      try {
+        const runtime = join(dir, ".factory-runtime");
+        mkdirSync(runtime, { recursive: true });
+        const verifyRun = String(
+          (decisionsDoc.jobs.pick?.steps ?? []).find(step => typeof step.run === "string" && step.run.includes("rev-parse HEAD"))?.run ?? "",
+        );
+        expect(verifyRun).toContain("exit 1");
+        const { execFileSync: runGit, spawnSync: runShell } = await import("node:child_process");
+        const scrubbedGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+        runGit("git", ["init", "-q", "-b", "main", runtime], { cwd: runtime, env: scrubbedGitEnv });
+        runGit("git", ["-c", "user.name=Factory Test", "-c", "user.email=123@factory.invalid", "-C", runtime, "commit", "-q", "--allow-empty", "-m", "fixture"], { cwd: runtime, env: scrubbedGitEnv });
+        const realHead = runGit("git", ["-C", runtime, "rev-parse", "HEAD"], { cwd: runtime, encoding: "utf8", env: scrubbedGitEnv }).toString().trim();
+        const runWithPin = (pin: string) => runShell("bash", ["-euc", verifyRun], {
+          cwd: dir, encoding: "utf8", env: { ...scrubbedGitEnv, FACTORY_RUNTIME_SHA: pin },
+        });
+        expect(runWithPin("").status, "unset pin fails closed").not.toBe(0);
+        expect(runWithPin("b".repeat(40)).status, "mismatched pin fails closed").not.toBe(0);
+        expect(runWithPin(realHead).status, "matching pin passes").toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    // The wake step must see the paused var (wake.sh no-ops on it), and the
+    // complete step must re-check it: wake.sh exits 0 when paused, so without
+    // the conjunct a pause flipped in after pick strips factory:resume-pending
+    // for a wake that never dispatched.
+    const decideSteps = decisionsDoc.jobs.wake?.steps ?? [];
+    const wakeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("wake.sh"));
+    expect(wakeStep?.env?.FACTORY_PAUSED, "wake step binds FACTORY_PAUSED").toBe("${{ vars.FACTORY_PAUSED }}");
+    expect(wakeStep?.run, "wake step runs wake.sh directly").toBe("bash scripts/factory/wake.sh");
+    expect(wakeStep?.["continue-on-error"], "wake step must not swallow a failed dispatch").not.toBe(true);
+    const completeStep = decideSteps.find(step => typeof step.run === "string" && step.run.includes("decisions.ts --complete"));
+    // Exact match: prepending always() would complete the handoff even when
+    // wake.sh itself failed, stripping pending for a dispatch that never ran.
+    expect(String(completeStep?.if ?? ""), "complete step gate is exactly resumed && !paused")
+      .toBe("steps.decisions.outputs.resumed == 'true' && vars.FACTORY_PAUSED != 'true'");
+    // Doctor needs the branch and review signing key before the label check
+    // can run: without them the setup check dies on missing context first.
+    const setupDoc = parse(readFileSync(join(workflowsDir, "factory-setup.yml"), "utf8")) as unknown as {
+      jobs: { doctor: { strategy?: { matrix?: { role?: string[] } }; steps: Array<{ name?: string; run?: string; if?: string; uses?: string; with?: Record<string, string>; env?: Record<string, unknown> }> } };
+    };
+    const factoryRoles = Object.keys((parse(readFileSync(join(repoRoot, "factory.yaml"), "utf8")) as { roles?: Record<string, unknown> }).roles ?? {});
+    expect(setupDoc.jobs.doctor.strategy?.matrix?.role?.slice().sort(), "doctor matrix covers every configured role")
+      .toEqual(factoryRoles.slice().sort());
+    const doctorStep = setupDoc.jobs.doctor.steps.find(step => typeof step.run === "string" && step.run.includes("doctor.mjs"));
+    expect(doctorStep?.if, "doctor runs only for the reviewer role").toBe("matrix.role == 'reviewer'");
+    expect(doctorStep?.env?.GH_TOKEN, "doctor uses the owner token for rules read").toBe("${{ secrets.FACTORY_PAT }}");
+    expect(doctorStep?.env?.REVIEWER_APP_ID, "doctor uses the minted reviewer App id").toBe("${{ steps.app-token.outputs.app-id }}");
+    const gateStep = setupDoc.jobs.doctor.steps.find(step => step.name === "Require an owner token for branch-rule validation");
+    expect(gateStep?.if, "owner-token preflight runs for the reviewer role").toBe("matrix.role == 'reviewer'");
+    expect(gateStep?.env?.OWNER_TOKEN, "preflight checks FACTORY_PAT").toBe("${{ secrets.FACTORY_PAT }}");
+    expect(String(gateStep?.run ?? ""), "preflight gives the owner an actionable message").toContain("FACTORY_PAT secret with repository administration read");
+    expect(setupDoc.jobs.doctor.steps.indexOf(gateStep!), "owner-token preflight runs before doctor")
+      .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
+    const mintAt = setupDoc.jobs.doctor.steps.findIndex(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"));
+    expect(mintAt, "doctor matrix mints a token before the doctor step runs")
+      .toBeLessThan(setupDoc.jobs.doctor.steps.indexOf(doctorStep!));
+    const { spawnSync } = await import("node:child_process");
+    const runGate = (token: string) => spawnSync("bash", ["-e", "-c", String(gateStep?.run ?? "")], {
+      encoding: "utf8", env: { ...process.env, OWNER_TOKEN: token },
+    });
+    const missingToken = runGate("");
+    expect(missingToken.status, "empty OWNER_TOKEN fails the preflight").not.toBe(0);
+    expect(missingToken.stdout + missingToken.stderr).toContain("FACTORY_PAT secret with repository administration read");
+    const withToken = runGate("x");
+    expect(withToken.status, "a present OWNER_TOKEN passes the preflight").toBe(0);
+    expect(withToken.stdout.trim()).toBe("");
+    const setupToken = setupDoc.jobs.doctor.steps.find(step => step.uses?.startsWith("Cabeda/mordecai/.github/actions/factory-token"));
+    expect(setupToken?.with?.role, "setup mints each matrix leg's role").toBe("${{ matrix.role }}");
+    expect(setupToken?.with?.identities).toBe("${{ secrets.FACTORY_IDENTITIES }}");
+    expect(setupToken?.with?.["legacy-id"]).toBe("${{ vars.FACTORY_APP_ID }}");
+    expect(setupToken?.with?.["legacy-key"]).toBe("${{ secrets.FACTORY_APP_KEY }}");
+    const issueDoc = parse(readFileSync(join(workflowsDir, "factory-issue.yml"), "utf8")) as unknown as {
+      jobs: Record<string, { steps?: Array<{ id?: string; if?: string; run?: string; env?: Record<string, unknown> }> }>;
+    };
+    const reserveStep = Object.values(issueDoc.jobs).flatMap(job => job.steps ?? []).find(step => step.id === "reserve");
+    expect(String(reserveStep?.if ?? "").replace(/\s+/g, " ").trim(), "reserve rechecks paused and runs only after admission")
+      .toBe("vars.FACTORY_PAUSED != 'true' && steps.admit.outputs.run == 'true'");
+    expect(reserveStep?.run).toContain("node scripts/factory/issue-attempt.ts");
+    expect(reserveStep?.env?.GH_TOKEN, "reserve uses the workflow token").toBe("${{ github.token }}");
+    expect(reserveStep?.env?.ISSUE, "reserve accepts event and workflow_dispatch issue targets").toBe("${{ github.event.issue.number || inputs.issue }}");
+    expect(reserveStep?.env?.FACTORY_ATTEMPTS_PER_TASK).toBe("${{ vars.FACTORY_ATTEMPTS_PER_TASK }}");
+    expect(reserveStep?.env?.FACTORY_ISSUES_PER_DAY).toBe("${{ vars.FACTORY_ISSUES_PER_DAY }}");
+    expect(doctorStep?.env?.DEFAULT_BRANCH, "doctor step binds DEFAULT_BRANCH").toBe("${{ github.event.repository.default_branch }}");
+    // No App-key fallback: the App PEM always exceeds 32 chars, so a fallback
+    // would make the doctor's separate-review-key check permanently green.
+    expect(doctorStep?.env?.FACTORY_REVIEW_KEY, "doctor step binds only the separate review signing key")
+      .toBe("${{ secrets.FACTORY_REVIEW_KEY }}");
+    expect(doctorStep?.env?.FACTORY_READY_LABEL, "doctor step binds the ready label").toBe("${{ vars.FACTORY_READY_LABEL }}");
+    expect(doctorStep?.env?.FACTORY_BLOCKED_LABEL, "doctor step binds the blocked label").toBe("${{ vars.FACTORY_BLOCKED_LABEL }}");
+    for (const [jobName, job] of Object.entries(decisionsDoc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && step.run.includes("scripts/factory/decisions.ts")) {
+          if (jobName === "pick") {
+            expect(step.env?.FACTORY_DECISION_TARGET, "pick step binds the event target").toBe("${{ inputs.issue || github.event.issue.number || github.event.pull_request.number || '' }}");
+          } else {
+            expect(step.env?.FACTORY_DECISION_TARGET, `${jobName} decisions step binds its matrix target`).toBe("${{ matrix.issue }}");
+          }
+        }
+      }
+    }
+    const reviewer = readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8");
+    expect(reviewer).toContain("at most three");
+    expect(reviewer).not.toContain("at most two daily/* lenses");
   });
 
   it("no workflow touches git submodules (Mordecai is a versioned ref, not a submodule)", () => {
@@ -843,17 +1233,98 @@ describe("a review is bounded by minutes that buy a verdict", () => {
 
   it("worktree bootstrap materializes Mordecai at the pinned version before installing", () => {
     const script = readFileSync(join(repoRoot, "scripts/worktree-bootstrap.sh"), "utf8");
-    expect(script).toContain("MORDECAI_REF=v1.15.0");
-    expect(script).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
-    expect(script.indexOf("git clone --depth 1 --branch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    expect([...script.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual([MORDECAI_PIN]);
+    expect(script).toContain('git -C .factory-runtime fetch --depth 1 https://github.com/Cabeda/mordecai "$MORDECAI_REF"');
+    expect(script.indexOf("git -C .factory-runtime fetch")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
     const hooks = readFileSync(join(repoRoot, "scripts/install-hooks.sh"), "utf8");
-    expect(hooks).toContain("MORDECAI_REF=v1.15.0");
-    expect(hooks).toContain('git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime');
+    expect([...hooks.matchAll(/^MORDECAI_REF=(.*)$/gm)].map(match => match[1])).toEqual([MORDECAI_PIN]);
+    expect(hooks).toContain('git -C .factory-runtime fetch --depth 1 https://github.com/Cabeda/mordecai "$MORDECAI_REF"');
     // Presence is not version: both scripts record the materialized ref and
-    // re-clone when it differs, so a pin bump cannot leave a stale runtime
+    // fetch again when it differs, so a pin bump cannot leave a stale runtime
     // silently serving the pre-push gate.
     expect(script).toContain(".factory-runtime/.mordecai-ref");
     expect(hooks).toContain(".factory-runtime/.mordecai-ref");
+    // A failed fetch must abort hook installation, not install hooks over
+    // dangling runtime symlinks and exit 0.
+    expect(script).toMatch(/^set -e$/m);
+    expect(hooks).toMatch(/^set -e$/m);
+  });
+
+  it("refreshes a stale materialized runtime and reuses a matching one", () => {
+    const guard = (path: string) => {
+      const source = readFileSync(join(repoRoot, path), "utf8");
+      const start = source.indexOf("MORDECAI_REF=");
+      const endMarker = 'printf %s "$MORDECAI_REF" > .factory-runtime/.mordecai-ref\nfi';
+      const end = source.indexOf(endMarker, start);
+      expect(start, `${path} guard start`).not.toBe(-1);
+      expect(end, `${path} guard end`).toBeGreaterThan(start);
+      const flags = source.match(/^set .+$/m)?.[0];
+      expect(flags, `${path} must fail closed`).toMatch(/^set -[a-z]*e/);
+      expect(source.indexOf(flags as string), `${path} set line precedes the guard`).toBeLessThan(start);
+      return `${flags}\n${source.slice(start, end + endMarker.length)}`;
+    };
+    const run = (path: string, current: string | null, options: { failFetch?: boolean } = {}) => {
+      const dir = mkdtempSync(join(tmpdir(), "mordecai-guard-"));
+      try {
+        const bin = join(dir, "bin");
+        mkdirSync(bin);
+        const calls = join(dir, "git-calls");
+        writeFileSync(join(bin, "git"), `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "init") fs.mkdirSync(args.at(-1), { recursive: true });
+if (args[2] === "fetch") {
+  fs.appendFileSync(process.env.GIT_CALLS, JSON.stringify(args) + "\\n");
+  if (process.env.GIT_FAIL_FETCH) { process.stderr.write("simulated fetch failure\\n"); process.exit(1); }
+}
+`, { mode: 0o755 });
+        if (current !== null) {
+          mkdirSync(join(dir, ".factory-runtime"));
+          writeFileSync(join(dir, ".factory-runtime/.mordecai-ref"), current);
+          writeFileSync(join(dir, ".factory-runtime/STALE-SENTINEL"), "stale\n");
+        }
+        const result = spawnSync("sh", ["-uc", guard(path)], {
+          cwd: dir, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL",
+          env: {
+            ...process.env, PATH: `${bin}:${process.env.PATH}`, GIT_CALLS: calls,
+            ...(options.failFetch ? { GIT_FAIL_FETCH: "1" } : {}),
+          },
+        });
+        if (!options.failFetch) expect(result.status, result.stderr).toBe(0);
+        const fetches = existsSync(calls)
+          ? readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[])
+          : [];
+        const markerPath = join(dir, ".factory-runtime/.mordecai-ref");
+        return {
+          status: result.status,
+          fetches,
+          marker: existsSync(markerPath) ? readFileSync(markerPath, "utf8") : null,
+          sentinel: existsSync(join(dir, ".factory-runtime/STALE-SENTINEL")),
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    for (const script of ["scripts/worktree-bootstrap.sh", "scripts/install-hooks.sh"]) {
+      const matching = run(script, MORDECAI_PIN);
+      expect(matching.fetches, `${script} matching ref`).toEqual([]);
+      expect(matching.marker, `${script} matching marker`).toBe(MORDECAI_PIN);
+      expect(matching.sentinel, `${script} matching tree kept`).toBe(true);
+      const stale = run(script, "v1.15.0");
+      expect(stale.fetches, `${script} stale fetch`).toHaveLength(1);
+      expect(stale.fetches[0]).toEqual(expect.arrayContaining(["fetch", "--depth", "1", MORDECAI_PIN]));
+      expect(stale.marker, `${script} stale marker`).toBe(MORDECAI_PIN);
+      expect(stale.sentinel, `${script} stale tree removed before fetch`).toBe(false);
+      const missing = run(script, null);
+      expect(missing.fetches, `${script} missing fetch`).toHaveLength(1);
+      expect(missing.marker, `${script} missing marker`).toBe(MORDECAI_PIN);
+      expect(missing.sentinel, `${script} missing sentinel`).toBe(false);
+      const failed = run(script, "v1.15.0", { failFetch: true });
+      expect(failed.status, `${script} failing fetch exits nonzero`).not.toBe(0);
+      expect(failed.fetches, `${script} failing fetch attempted`).toHaveLength(1);
+      expect(failed.marker, `${script} marker does not advance on fetch failure`).not.toBe(MORDECAI_PIN);
+      expect(failed.sentinel, `${script} stale sentinel after failed fetch`).toBe(false);
+    }
   });
 
   it("forbids rebuilding what the checks already produced", () => {
@@ -1116,6 +1587,7 @@ describe("only the events the agent action supports reach a round", () => {
     const run = (loop().jobs?.ledger?.steps ?? []).map((s) => s.run ?? "").join("\n");
     expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR"');
     expect(run).toContain('[ "$KICKED" = "true" ]');
+    expect(run).toContain('FACTORY_ONLY_PR="$DISPATCH_PR" GITHUB_OUTPUT=\'\' node scripts/factory/next-fix.ts --reason');
   });
 
   it("does not start on a repository_dispatch, which the action cannot run", () => {
@@ -1180,6 +1652,7 @@ describe("only the offer takes an Issue's lock", () => {
     // is what lets it run past the skipped intake; deliver's always() is
     // what lets it report declines. Removing any one silently re-stalls.
     expect(squash(doc().jobs?.admit?.if)).toContain("!cancelled()");
+    expect(squash(doc().jobs?.admit?.if)).toContain("vars.FACTORY_PAUSED != 'true'");
     expect(squash(doc().jobs?.deliver?.if)).toContain("always()");
     const admit = squash(doc().jobs?.admit?.if).replace(/[()]/g, "");
     expect(admit).toContain("github.event.label.name == vars.FACTORY_READY_LABEL || 'ready-for-agent'");
@@ -1310,13 +1783,13 @@ describe("admission parity and reviewer publish tolerance (v1.4.1 pin)", () => {
         writeFileSync(join(binDir, "gh"), body, { mode: 0o755 });
         chmodSync(join(binDir, "gh"), 0o755);
       };
-      const runPick = () => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
+      const runPick = (extra: Record<string, string> = {}) => spawnSync("node", [join(repoRoot, "scripts/factory/queue-liveness.ts"), "--pick"], {
         cwd: repoRoot,
         encoding: "utf8",
         env: {
           ...process.env,
           FACTORY_PAUSED: "false", FACTORY_AUXILIARY: "true", FACTORY_APP_ID: "1", FACTORY_MODEL: "prov/model",
-          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`,
+          FACTORY_OWNER_OFFERS_ONLY: "", PATH: `${binDir}:${process.env.PATH}`, ...extra,
         },
       });
       writeStub(`#!/bin/sh
@@ -1349,6 +1822,38 @@ exit 0
 `);
       const empty = runPick();
       expect(empty.stdout).toContain("admission --pick is empty");
+      // Padded custom ready var: admission must fetch with the trimmed label
+      // (readyLabel()), or gh --label " custom-ready " matches nothing in
+      // production and the picker silently offers no work. The stub models
+      // gh's label filter instead of ignoring argv.
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "custom-ready" ]; then echo '[{"number":57,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"custom-ready"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const padded = runPick({ FACTORY_READY_LABEL: " custom-ready " });
+      expect(padded.status).toBe(0);
+      expect(padded.stdout).toContain("#57");
+      // Whitespace-only: readyLabel() falls back to the default instead of
+      // resolving to "" (admission would fetch --label "" and offer nothing).
+      writeStub(`#!/bin/sh
+case "$1 $2" in
+  "issue list")
+    prev=""; label=""
+    for a in "$@"; do if [ "$prev" = "--label" ]; then label="$a"; fi; prev="$a"; done
+    if [ "$label" = "ready-for-agent" ]; then echo '[{"number":56,"createdAt":"2026-12-11T00:00:00Z","labels":[{"name":"ready-for-agent"}],"comments":[]}]'; else echo '[]'; fi ;;
+  "pr list") echo '[]' ;;
+esac
+exit 0
+`);
+      const whitespace = runPick({ FACTORY_READY_LABEL: "   " });
+      expect(whitespace.status).toBe(0);
+      expect(whitespace.stdout).toContain("#56");
       writeStub("#!/bin/sh\nexit 1\n");
       expect(runPick().status).toBe(1);
     } finally {
@@ -1399,11 +1904,16 @@ exit 0
     expect(issue.jobs?.admit?.concurrency?.queue).toBe("max");
   });
 
-  it("leases the issue only after admission says run", () => {
+  it("reserves the attempt, then leases the issue only after admission says run", () => {
     const issue = loadWf("factory-issue.yml");
-    const claim = issue.jobs?.admit?.steps?.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    const steps = issue.jobs?.admit?.steps ?? [];
+    const reserve = steps.find((s) => (s.run ?? "").includes("issue-attempt.ts"));
+    const claim = steps.find((s) => (s.run ?? "").includes("admission.ts --claim"));
+    expect(reserve).toBeTruthy();
     expect(claim).toBeTruthy();
-    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((reserve!.if ?? "").replace(/\s+/g, " ")).toContain("steps.admit.outputs.run == 'true'");
+    expect((claim!.if ?? "").replace(/\s+/g, " ")).toContain("steps.reserve.outputs.run == 'true'");
+    expect(steps.indexOf(reserve!)).toBeLessThan(steps.indexOf(claim!));
   });
 
   it("tolerates a missing review artifact so publishing can synthesize the refuse", () => {
@@ -1447,5 +1957,97 @@ describe("repair is a round of the fix loop, not a workflow of its own", () => {
     expect(Object.keys(doc.on ?? {})).toContain("check_suite");
     expect(doc.jobs?.kick?.if).toContain("github.event.check_suite.conclusion == 'failure'");
     expect(doc.jobs?.kick?.if).toContain("startsWith(github.event.check_suite.head_branch, 'factory/')");
+  });
+
+  it("every needs.<job>.outputs.<name> reference resolves to a declared job output", () => {
+    let references = 0;
+    let outputSteps = 0;
+    for (const file of workflowFiles) {
+      const raw = readFileSync(join(workflowsDir, file), "utf8");
+      const doc = parse(raw) as {
+        jobs?: Record<string, { outputs?: Record<string, string>; steps?: Array<{ id?: string }> }>;
+      };
+      for (const match of raw.matchAll(/needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)/g)) {
+        references += 1;
+        const [, jobName, output] = match;
+        const declared = doc.jobs?.[jobName]?.outputs?.[output];
+        expect(declared, `${file}: needs.${jobName}.outputs.${output} must be declared`).toBeDefined();
+      }
+      for (const [jobName, job] of Object.entries(doc.jobs ?? {})) {
+        const stepIds = new Set((job.steps ?? []).flatMap(step => step.id ? [step.id] : []));
+        for (const [outputName, expr] of Object.entries(job.outputs ?? {})) {
+          expect(typeof expr, `${file}: ${jobName}.outputs.${outputName} must be a step expression`).toBe("string");
+          for (const match of String(expr).matchAll(/steps\.([A-Za-z0-9_-]+)\.(?:outputs|outcome)/g)) {
+            outputSteps += 1;
+            expect(stepIds.has(match[1]),
+              `${file}: ${jobName}.outputs.${outputName} references missing step id ${match[1]}`).toBe(true);
+          }
+        }
+      }
+    }
+    expect(references, "the output scan matched the expected population").toBeGreaterThan(20);
+    expect(outputSteps, "every job output resolves to a real step").toBeGreaterThan(10);
+  });
+
+  it("pins the reviewer expected and ledger outputs to their source steps", () => {
+    const reviewer = parse(readFileSync(join(workflowsDir, "factory-reviewer.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(reviewer.jobs?.reviewer?.outputs, "reviewer publishes the expected head").toEqual({
+      expected: "${{ steps.current.outputs.expected }}",
+    });
+    const loop = parse(readFileSync(join(workflowsDir, "factory-fix-loop.yml"), "utf8")) as {
+      jobs?: Record<string, { outputs?: Record<string, string> }>;
+    };
+    expect(loop.jobs?.ledger?.outputs, "ledger outputs come from resolve, snapshot and budget").toEqual({
+      pr: "${{ steps.resolve.outputs.pr }}",
+      branch: "${{ steps.resolve.outputs.branch }}",
+      role: "${{ steps.resolve.outputs.role }}",
+      state: "${{ steps.snapshot.outputs.state }}",
+      run: "${{ steps.budget.outputs.run }}",
+      reason: "${{ steps.resolve.outputs.reason }}",
+    });
+  });
+});
+
+describe("paused mid-job mints no write credentials", () => {
+  const load = (file: string) => parse(readFileSync(join(workflowsDir, file), "utf8")) as {
+    jobs: Record<string, { permissions?: Record<string, string>; steps?: Array<{ id?: string; name?: string; if?: string }> }>;
+  };
+  it("guards every write-scoped token mint and the daily publisher at step time", () => {
+    expect(load("factory-issue.yml").jobs.deliver.steps?.find(s => s.id === "app-token")?.if,
+      "issue delivery mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-fix-loop.yml").jobs.push.steps?.find(s => s.id === "push-token")?.if,
+      "round push mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(load("factory-reviewer.yml").jobs.publish.steps?.find(s => s.id === "publisher")?.if,
+      "review publishing mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    for (const job of ["triage", "decide"]) {
+      expect(load("factory-decisions.yml").jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    for (const [file, job] of [
+      ["factory-janitor.yml", "janitor"],
+      ["factory-merge.yml", "merge"],
+      ["factory-automerge.yml", "automerge"],
+      ["factory-sweep.yml", "sweeper"],
+    ] as const) {
+      expect(load(file).jobs[job]?.steps?.find(s => s.id === "app-token")?.if,
+        `${file} ${job} mints no write token when paused`).toBe("vars.FACTORY_PAUSED != 'true'");
+    }
+    const daily = load("factory-daily.yml").jobs.publish;
+    expect(daily.steps?.find(s => s.id === "app-token")?.if,
+      "daily mints no write token when paused").toBe("vars.FACTORY_PAUSED != 'true'");
+    expect(daily.steps?.find(s => s.name === "Validate, publish and promote")?.if,
+      "daily publish re-checks paused at step time").toBe("vars.FACTORY_PAUSED != 'true'");
+  });
+
+  it("grants the reviewer picker checks: read for candidate check-run lookups", () => {
+    expect(load("factory-reviewer.yml").jobs.pick?.permissions,
+      "next-review.ts lists check runs when FACTORY_REVIEW_APP_ID is set").toEqual({
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+      checks: "read",
+    });
   });
 });

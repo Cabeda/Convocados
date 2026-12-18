@@ -64,6 +64,8 @@ fun TeamsScreen(
 
     val teamOneNames = state.teamOnePlayers.map { it.name }
     val teamTwoNames = state.teamTwoPlayers.map { it.name }
+    // A substitution needs two active rows; one row alone has no partner.
+    val swappableCount = state.teamOnePlayers.size + state.teamTwoPlayers.size
     LaunchedEffect(eventId, teamOneNames, teamTwoNames) {
         viewModel.loadStakes(eventId, teamOneNames, teamTwoNames)
     }
@@ -123,6 +125,38 @@ fun TeamsScreen(
                             }
                         }
 
+                        // One short, round-safe line under the heading: each
+                        // side's win chance from the server-gated event payload,
+                        // the same line web and phone show.
+                        state.teamBalance?.takeIf { it.percent.size == 2 }?.let { balance ->
+                            item {
+                                val line = "${state.teamOneName.ifBlank { "Team 1" }} ${balance.percent[0]}% · " +
+                                    "${balance.percent[1]}% ${state.teamTwoName.ifBlank { "Team 2" }}"
+                                Text(
+                                    text = if (balance.balanced) "$line · Balanced" else line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                )
+                            }
+                        }
+
+                        if (state.swapMode) {
+                            item {
+                                Text(
+                                    text = stringResource(
+                                        if (state.swapFirstId == null) R.string.swap_prompt
+                                        else R.string.swap_prompt_partner,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().roundListInset(),
+                                )
+                            }
+                        }
+
                         item {
                             Text(
                                 text = state.teamOneName,
@@ -154,6 +188,9 @@ fun TeamsScreen(
                                     isArrived = player.id in state.arrivedIds,
                                     onMove = { viewModel.movePlayerToTeamTwo(player) },
                                     onToggleArrived = { viewModel.toggleArrived(player.id) },
+                                    swapMode = state.swapMode,
+                                    selectedForSwap = state.swapFirstId == player.id,
+                                    onSwap = { viewModel.swapPlayer(player) },
                                 )
                             }
                         }
@@ -191,6 +228,9 @@ fun TeamsScreen(
                                     isArrived = player.id in state.arrivedIds,
                                     onMove = { viewModel.movePlayerToTeamOne(player) },
                                     onToggleArrived = { viewModel.toggleArrived(player.id) },
+                                    swapMode = state.swapMode,
+                                    selectedForSwap = state.swapFirstId == player.id,
+                                    onSwap = { viewModel.swapPlayer(player) },
                                 )
                             }
                         }
@@ -454,6 +494,44 @@ fun TeamsScreen(
                             }
                         }
 
+                        // In-game substitution (#1441): opt-in, nothing changes
+                        // until two active rows are picked; Undo offers the
+                        // previous order back once.
+                        if (!state.isReadOnly && swappableCount >= 2) {
+                            item {
+                                WearListChip(
+                                    onClick = { if (state.swapMode) viewModel.cancelSwap() else viewModel.startSwap() },
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    label = {
+                                        Text(
+                                            stringResource(
+                                                if (state.swapMode) R.string.swap_cancel else R.string.swap_players,
+                                            ),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        if (!state.isReadOnly && !state.swapMode && state.lastSwap != null) {
+                            item {
+                                WearListChip(
+                                    onClick = { viewModel.undoSwap() },
+                                    label = {
+                                        Text(
+                                            stringResource(R.string.swap_undo),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
                         // Add player button
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
@@ -514,6 +592,9 @@ private fun PlayerChip(
     isArrived: Boolean,
     onMove: () -> Unit,
     onToggleArrived: () -> Unit,
+    swapMode: Boolean = false,
+    selectedForSwap: Boolean = false,
+    onSwap: () -> Unit = {},
 ) {
                     Column(
                         modifier = Modifier
@@ -522,7 +603,7 @@ private fun PlayerChip(
                             .clip(MaterialTheme.shapes.large)
                             .background(MaterialTheme.colorScheme.secondaryContainer)
                             .combinedClickable(
-                                onClick = onMove,
+                                onClick = if (swapMode) onSwap else onMove,
                                 onLongClick = onToggleArrived,
                             )
                             .heightIn(min = MIN_TOUCH_TARGET)
@@ -533,9 +614,13 @@ private fun PlayerChip(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
         )
+        val hint = when {
+            swapMode && selectedForSwap -> stringResource(R.string.swap_selected)
+            swapMode -> stringResource(R.string.swap_pick)
+            else -> stringResource(R.string.move_to_team, targetTeam)
+        }
         Text(
-            text = stringResource(R.string.move_to_team, targetTeam) +
-                if (isArrived) " · " + stringResource(R.string.arrived_label) else "",
+            text = hint + if (isArrived) " · " + stringResource(R.string.arrived_label) else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
         )

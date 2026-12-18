@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.PayerState
+import dev.convocados.data.api.PaymentConfigRequest
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,8 +28,12 @@ class PayerCardViewModel @Inject constructor(private val api: ConvocadosApi) : V
     val error: StateFlow<String?> = _error
     private val _announcement = MutableStateFlow<PayerAnnouncement?>(null)
     val announcement: StateFlow<PayerAnnouncement?> = _announcement
+    /** Bumped after a successful manager assignment so the picker can close itself. */
+    private val _assignGeneration = MutableStateFlow(0)
+    val assignGeneration: StateFlow<Int> = _assignGeneration
 
     fun clearAnnouncement() { _announcement.value = null }
+    fun clearError() { _error.value = null }
 
     fun load(eventId: String) {
         viewModelScope.launch {
@@ -42,7 +47,28 @@ class PayerCardViewModel @Inject constructor(private val api: ConvocadosApi) : V
 
     fun standDown(eventId: String) = act(eventId, PayerAnnouncement.StoodDown) { api.standDownPayer(eventId) }
 
-    private fun act(eventId: String, done: PayerAnnouncement, block: suspend () -> Unit) {
+    /**
+     * Owner/admin names another roster player as collector for the current Game — the same
+     * `PATCH payments/config` the web PayerCard sends. No announcement: the picker closes and
+     * the reloaded line says who collects now.
+     */
+    fun assign(eventId: String, payerEventPlayerId: String) {
+        val gameId = _state.value?.gameId ?: return
+        if (payerEventPlayerId.isBlank()) return
+        act(eventId, null, onSuccess = { _assignGeneration.value++ }) {
+            api.setPaymentConfig(
+                eventId,
+                PaymentConfigRequest(gameId = gameId, mode = "tracked", payerEventPlayerId = payerEventPlayerId),
+            )
+        }
+    }
+
+    private fun act(
+        eventId: String,
+        done: PayerAnnouncement?,
+        onSuccess: () -> Unit = {},
+        block: suspend () -> Unit,
+    ) {
         // A second tap while one is in flight does nothing.
         if (_busy.value) return
         // Shut before the coroutine starts, or two quick taps both get in.
@@ -52,7 +78,8 @@ class PayerCardViewModel @Inject constructor(private val api: ConvocadosApi) : V
             runCatching {
                 block()
                 _state.value = api.fetchPayer(eventId)
-                _announcement.value = done
+                if (done != null) _announcement.value = done
+                onSuccess()
             }.onFailure { _error.value = it.message ?: "failed" }
             _busy.value = false
         }

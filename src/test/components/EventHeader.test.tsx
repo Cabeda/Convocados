@@ -385,6 +385,16 @@ describe("EventHeader — the More sheet", () => {
     expect(within(sheet).getByRole("link", { name: "Add to calendar Apple or Outlook" })).toHaveAttribute("href", "/api/events/evt-1/calendar");
   });
 
+  it("passes the event's stored timezone into the Google Calendar link", async () => {
+    const user = userEvent.setup();
+    renderHeader({ event: { timezone: "America/New_York", dateTime: "2099-07-14T23:00:00.000Z" } });
+    const sheet = await openSheet(user);
+    const link = within(sheet).getByRole("link", { name: "Add to calendar Google" });
+    const params = new URL(link.getAttribute("href")).searchParams;
+    expect(params.get("ctz")).toBe("America/New_York");
+    expect(params.get("dates")).toBe("20990714T190000/20990714T203000");
+  });
+
   it("says who manages the game, linking to their profile, at the top", async () => {
     const user = userEvent.setup();
     renderHeader();

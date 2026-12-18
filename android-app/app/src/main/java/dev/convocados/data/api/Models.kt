@@ -86,6 +86,10 @@ data class EventDetail(
     val durationMinutes: Int = 60,
     val isPublic: Boolean = false,
     val isRecurring: Boolean = false,
+    // ADR 0018: absent on older servers and on the password-locked shell — the
+    // defaults keep both parseable and leave auto-confirm off / at the safe 3.
+    val autoConfirmEnabled: Boolean = false,
+    val autoConfirmThreshold: Int = OrganizerAutomation.AUTO_CONFIRM_DEFAULT,
     val recurrenceRule: String? = null,
     val nextResetAt: String? = null,
     val ownerId: String? = null,
@@ -356,6 +360,8 @@ data class UpNextGame(
     val sport: String = "",
     val maxPlayers: Int,
     val playerCount: Int,
+    /** The Event's current Game id (null when it has none). */
+    val currentGameId: String? = null,
     val isRecurring: Boolean = false,
     val recurrenceRule: String? = null,
     val status: String = "upcoming",
@@ -646,6 +652,10 @@ data class NotificationPrefs(
     val reminder24h: Boolean = true,
     val reminder2h: Boolean = true,
     val reminder1h: Boolean = true,
+    // ADR 0018: absent on older servers — default off so an app upgrade never
+    // turns the organizer digest on without the organizer asking for it.
+    val digestMode: Boolean = false,
+    val digestTime: String = OrganizerAutomation.DIGEST_TIME_DEFAULT,
 )
 
 @Serializable
@@ -824,6 +834,10 @@ data class SettlementActionRequest(val gameId: String, val eventPlayerId: String
 @Serializable
 data class SettlementBulkRequest(val gameId: String)
 
+/** One roster player an owner/admin may name as collector. Mirrors a `candidates[]` entry from `GET payments/payer`. */
+@Serializable
+data class PayerCandidate(val eventPlayerId: String, val name: String)
+
 /**
  * Who is collecting for the current Game and what the viewer may do about it
  * (ADR 0055). Mirrors `GET /api/events/{id}/payments/payer`.
@@ -841,6 +855,10 @@ data class PayerState(
     /** The reminder has somewhere to send people. Whether, never where; null when the server does not say. */
     val payerHasDetails: Boolean? = null,
     val vacant: Boolean = false,
+    /** Owner/admin: may put any roster player in the role. */
+    val canManage: Boolean = false,
+    /** Active roster players an owner/admin may name; empty for everyone else. */
+    val candidates: List<PayerCandidate> = emptyList(),
 )
 
 @Serializable
@@ -1140,6 +1158,10 @@ data class SeasonSummary(
 data class SeasonsResponse(
     val seasons: List<SeasonSummary> = emptyList(),
     val canManage: Boolean = false,
+    /** ADR 0059: null means the manual form; the UI shows it as "manual". */
+    val seasonCadence: String? = null,
+    /** A locked event answers the seasons read with `locked: true` and no list. */
+    val locked: Boolean = false,
 )
 
 @Serializable
@@ -1147,6 +1169,20 @@ data class CreateSeasonRequest(
     val name: String,
     val registrationOpensAt: String,
     val registrationClosesAt: String,
+)
+
+/** ADR 0059: `manual` goes to the server as an explicit JSON null, not an omitted field. */
+@Serializable
+data class SetSeasonCadenceRequest(
+    // No default: encodeDefaults=false would omit a null-valued default as `{}`,
+    // but the server requires an explicit `{"cadence":null}` to turn the cadence off.
+    val cadence: String?,
+)
+
+@Serializable
+data class SeasonCadenceResponse(
+    val seasonCadence: String? = null,
+    val created: Int = 0,
 )
 
 @Serializable
@@ -1269,6 +1305,8 @@ data class LeaderboardCrewScore(
     val gameId: String = "",
     val score: Double = 0.0,
     val counted: Boolean = false,
+    /** Share of the score reaching the Season total: 1, 0.5 (season-v2) or 0. Null on a legacy payload: fall back to [counted]. */
+    val credit: Double? = null,
 )
 
 @Serializable
@@ -1286,6 +1324,8 @@ data class LeaderboardCrew(
 @Serializable
 data class LeaderboardPayload(
     val scope: LeaderboardScope? = null,
+    /** The Season's scoring rule: "season-v2" credits the next two games at half weight. Absent means v1. */
+    val ruleVersion: String? = null,
     val players: List<LeaderboardPlayer> = emptyList(),
     val crews: List<LeaderboardCrew> = emptyList(),
     val gamesCount: Int = 0,
@@ -1332,6 +1372,8 @@ data class CrewDraftInput(
     val id: String? = null,
     val name: String,
     val membershipIds: List<String>,
+    /** Returned by Recommend: members kept together from the previous Season. Ignored on save. */
+    val keptFromPreviousSeason: Int = 0,
 )
 
 @Serializable
@@ -1379,6 +1421,8 @@ data class CrewProposalCandidate(
     val userId: String? = null,
     val name: String = "",
     val gamesPlayed: Int = 0,
+    /** Merged from `/api/me/co-players` by user id; 0 means no hint. Never a rating. */
+    val coPlayCount: Int = 0,
 )
 
 @Serializable

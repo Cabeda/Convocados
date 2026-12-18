@@ -1,21 +1,22 @@
 /**
  * Payment recording — writes to the per-Event `WalletTransaction` ledger
- * (ADR 0007) and, for backwards compatibility with `PostGameBanner` and the
- * existing snapshot pipeline, also keeps a `PlayerPayment` row per active
- * player (OI-2: amount:0, status:paid for monthly-covered or fully-redeemed
- * rows so the rest of the system keeps working).
+ * (ADR 0007) and the player's payment record. For an Event with a current Game
+ * that record is the Game's `GamePayment` roll (#2173); a pre-Game Event keeps
+ * the legacy `PlayerPayment` row until #1987 drops the model. A zero share is
+ * paid (OI-2: monthly-covered or fully-redeemed rows stay usable).
  *
  * ADR 0007 — Wallet ledger is the single source of truth for money.
  * ADR 0008 — Monthly subscriptions cover non-cancelled Event instances in
  *             their Subscription Window; missed games earn 1 Game Unit.
  * OI-1    — Monthly subscribers have no per-attendance ledger rows.
  * OI-2    — Monthly-covered or fully-redeemed rows still create a
- *            PlayerPayment row with amount:0, status:paid.
+ *            payment record with amount:0, status:paid.
  *
  * This file is `.server.ts` (not pure) — it talks to Prisma.
  */
 
 import { prisma } from "./db.server";
+import { upsertCurrentGamePayment } from "./eventPayments.server";
 import { getRosterCapacity } from "./roster.server";
 import { computeAvailableUnits, type WalletTx } from "./wallet";
 import { perPlayerShare, perPlayerShareCents } from "./gameCost";
@@ -40,7 +41,8 @@ export interface RecordPerGameShareResult {
   amountCents: number;
   netPlayerPaymentCents: number;
   creditRedeemed: number;
-  playerPaymentId: string;
+  /** The live GamePayment id on the current Game; null for a pre-Game Event. */
+  gamePaymentId: string | null;
   subscriptionId: string | null;
 }
 
@@ -85,7 +87,7 @@ async function resolveShareInfo(eventId: string, totalAmount: number) {
   });
   const gameId = event?.currentGameId ?? eventId;
   const shareCents = perPlayerShareCents(totalAmount, event?.maxPlayers ?? 1);
-  return { gameId, shareCents };
+  return { gameId, shareCents, currentGameId: event?.currentGameId ?? null };
 }
 
 async function readLedgerForUser(eventId: string, userId: string): Promise<WalletTx[]> {
@@ -115,8 +117,9 @@ async function readLedgerForUser(eventId: string, userId: string): Promise<Walle
 
 /**
  * Record that `playerName` is participating in the Event instance at
- * `eventInstanceDate`. Writes the appropriate ledger rows and updates the
- * PlayerPayment row.
+ * `eventInstanceDate`. Writes the appropriate ledger rows and, for a current-Game
+ * Event, the player's row on that Game's payment roll (#2173). Pre-Game Events
+ * keep the legacy PlayerPayment row until #1987 drops the model.
  */
 export async function recordPerGameShare(
   args: RecordPerGameShareArgs,
@@ -129,110 +132,113 @@ export async function recordPerGameShare(
   }
 
   // Per-game share in cents (rounded to whole cents), and the Game it belongs to.
-  const { gameId, shareCents: baseShareCents } = await resolveShareInfo(eventId, eventCost.totalAmount);
+  const {
+    gameId,
+    shareCents: baseShareCents,
+    currentGameId,
+  } = await resolveShareInfo(eventId, eventCost.totalAmount);
 
   // 1. Is there an active subscription that covers this date?
   const subscription = userId
     ? await findActiveSubscription(eventId, userId, eventInstanceDate)
     : null;
 
-  // Look up the player to know the canonical id (and so PlayerPayment upsert
-  // can match on eventCostId+playerName).
+  // Look up the legacy player for the ledger's fallback User id.
   const player = await findPlayerByName(eventId, playerName);
 
-  if (subscription) {
-    // Monthly-covered. Per OI-1: no per-attendance ledger rows.
-    // Per OI-2: zero-amount paid PlayerPayment row.
-    const upserted = await prisma.playerPayment.upsert({
+  // #2173: a current-Game Event has one live payment record — the Game's roll.
+  // Resolve the EventPlayer that owns it BEFORE posting any ledger money, so a
+  // name with no roster row fails closed instead of leaving an unrepresented
+  // charge. Pre-Game Events have no Game to scope to and keep the legacy path.
+  let rollTarget: { gameId: string; eventPlayerId: string } | null = null;
+  if (currentGameId) {
+    const eventPlayer = await prisma.eventPlayer.findUnique({
+      where: { eventId_name: { eventId, name: playerName } },
+      select: { id: true },
+    });
+    if (!eventPlayer) {
+      throw new Error(`No EventPlayer named ${playerName} on the current Game of event ${eventId}`);
+    }
+    rollTarget = { gameId, eventPlayerId: eventPlayer.id };
+  }
+
+  // 2. Monthly-covered players owe nothing; everyone else pays the share plus
+  // the drop-in surcharge.
+  const amountCents = subscription ? 0 : baseShareCents + eventCost.dropInSurchargeCents;
+
+  // 3. Is there wallet credit available to cover the share?
+  const ledger = !subscription && userId ? await readLedgerForUser(eventId, userId) : [];
+  const canRedeem = !subscription && computeAvailableUnits(ledger) > 0;
+  const creditRedeemed = canRedeem ? 1 : 0;
+  const netPlayerPaymentCents = subscription || canRedeem ? 0 : amountCents;
+
+  // 4. Write ledger rows. Per OI-1 a monthly-covered player has none.
+  if (!subscription) {
+    const ledgerUserId = userId ?? player?.userId ?? (await ensureSystemUserId(eventId, playerName));
+    await postLedgerEntry({
+      eventId,
+      userId: ledgerUserId,
+      amountCents,
+      currency: eventCost.currency,
+      direction: "debit",
+      reason: "per_game_share",
+      eventInstanceId: gameId,
+    });
+    // 5. If credit was redeemed, write the credit_redeemed row.
+    if (canRedeem) {
+      await postLedgerEntry({
+        eventId,
+        userId: ledgerUserId,
+        amountCents: 0,
+        currency: eventCost.currency,
+        direction: "credit",
+        gameUnits: -1,
+        reason: "credit_redeemed",
+        eventInstanceId: gameId,
+      });
+    }
+  }
+
+  // 6. Record the amount owed on the one live payment record. A zero share
+  // (monthly-covered or fully redeemed) is a paid row, as on the legacy ledger.
+  const isPaid = netPlayerPaymentCents === 0;
+  let gamePaymentId: string | null = null;
+  if (rollTarget) {
+    const row = await upsertCurrentGamePayment({
+      ...rollTarget,
+      playerName,
+      amount: netPlayerPaymentCents / 100,
+      status: isPaid ? "paid" : "pending",
+      paidAt: isPaid ? new Date() : null,
+    });
+    gamePaymentId = row.id;
+  } else {
+    await prisma.playerPayment.upsert({
       where: {
         eventCostId_playerName: { eventCostId: eventCost.id, playerName },
       },
       create: {
         eventCostId: eventCost.id,
         playerName,
-        amount: 0,
-        status: "paid",
-        paidAt: new Date(),
+        amount: netPlayerPaymentCents / 100,
+        status: isPaid ? "paid" : "pending",
+        ...(isPaid && { paidAt: new Date() }),
       },
       update: {
-        amount: 0,
-        status: "paid",
-        paidAt: new Date(),
+        amount: netPlayerPaymentCents / 100,
+        status: isPaid ? "paid" : "pending",
+        ...(isPaid && { paidAt: new Date() }),
       },
     });
-    return {
-      mode: "monthly",
-      amountCents: 0,
-      netPlayerPaymentCents: 0,
-      creditRedeemed: 0,
-      playerPaymentId: upserted.id,
-      subscriptionId: subscription.id,
-    };
   }
-
-  // 2. Plain per-game. Monthly-covered players returned above, so the
-  // drop-in surcharge always applies from here.
-  const amountCents = baseShareCents + eventCost.dropInSurchargeCents;
-
-  // 3. Is there wallet credit available?
-  const ledger = userId ? await readLedgerForUser(eventId, userId) : [];
-  const availableUnits = computeAvailableUnits(ledger);
-  const canRedeem = availableUnits > 0;
-  const creditRedeemed = canRedeem ? 1 : 0;
-  const netPlayerPaymentCents = canRedeem ? 0 : amountCents;
-
-  // 4. Write the per_game_share debit (always — this is the gross).
-  const ledgerUserId = userId ?? player?.userId ?? (await ensureSystemUserId(eventId, playerName));
-  await postLedgerEntry({
-    eventId,
-    userId: ledgerUserId,
-    amountCents,
-    currency: eventCost.currency,
-    direction: "debit",
-    reason: "per_game_share",
-    eventInstanceId: gameId,
-  });
-
-  // 5. If credit was redeemed, write the credit_redeemed row.
-  if (canRedeem) {
-    await postLedgerEntry({
-      eventId,
-      userId: ledgerUserId,
-      amountCents: 0,
-      currency: eventCost.currency,
-      direction: "credit",
-      gameUnits: -1,
-      reason: "credit_redeemed",
-      eventInstanceId: gameId,
-    });
-  }
-
-  // 6. Upsert PlayerPayment row for backwards compat.
-  const upserted = await prisma.playerPayment.upsert({
-    where: {
-      eventCostId_playerName: { eventCostId: eventCost.id, playerName },
-    },
-    create: {
-      eventCostId: eventCost.id,
-      playerName,
-      amount: netPlayerPaymentCents / 100,
-      status: netPlayerPaymentCents === 0 ? "paid" : "pending",
-      ...(netPlayerPaymentCents === 0 && { paidAt: new Date() }),
-    },
-    update: {
-      amount: netPlayerPaymentCents / 100,
-      status: netPlayerPaymentCents === 0 ? "paid" : "pending",
-      ...(netPlayerPaymentCents === 0 && { paidAt: new Date() }),
-    },
-  });
 
   return {
-    mode: "per_game",
+    mode: subscription ? "monthly" : "per_game",
     amountCents,
     netPlayerPaymentCents,
     creditRedeemed,
-    playerPaymentId: upserted.id,
-    subscriptionId: null,
+    gamePaymentId,
+    subscriptionId: subscription?.id ?? null,
   };
 }
 

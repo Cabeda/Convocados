@@ -34,13 +34,13 @@ echo "▶ bootstrapping worktree: $ROOT (source: $SOURCE)"
 
 # 0. Materialize the Mordecai runtime at the pinned version: scripts/factory,
 #    .opencode, and factory-kit are symlinks into .factory-runtime and dangle
-#    until it exists. CI does the same via the factory-runtime@v1.15.0 action;
-#    bump MORDECAI_REF together with the @v1.15.0 refs in .github/workflows/.
+#    until it exists. CI does the same via the factory-runtime action;
+#    bump MORDECAI_REF together with the runtime refs in .github/workflows/.
 #    The materialized ref is recorded in .factory-runtime/.mordecai-ref:
 #    presence alone is not version — a tree cloned at the previous pin must
 #    refresh when MORDECAI_REF moves, or the pre-push gate silently runs the
 #    old runtime while CI runs the new one.
-MORDECAI_REF=v1.15.0
+MORDECAI_REF=b23021c7f6d531aa623688044f2c4faa34de308f
 current_ref=""
 if [ -f .factory-runtime/.mordecai-ref ]; then
   current_ref=$(cat .factory-runtime/.mordecai-ref)
@@ -48,7 +48,9 @@ fi
 if [ "$current_ref" != "$MORDECAI_REF" ]; then
   echo "▶ materializing Mordecai $MORDECAI_REF into .factory-runtime"
   rm -rf .factory-runtime
-  git clone --depth 1 --branch "$MORDECAI_REF" https://github.com/Cabeda/mordecai .factory-runtime
+  git init -q .factory-runtime
+  git -C .factory-runtime fetch --depth 1 https://github.com/Cabeda/mordecai "$MORDECAI_REF"
+  git -C .factory-runtime checkout --detach FETCH_HEAD
   printf %s "$MORDECAI_REF" > .factory-runtime/.mordecai-ref
 fi
 

@@ -1,7 +1,9 @@
 package dev.convocados.wear.data.repository
 
 import dev.convocados.wear.data.api.ApiException
+import dev.convocados.wear.data.api.EventBalanceResponse
 import dev.convocados.wear.data.api.SessionExpiredException
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.api.TeamsResponse
 import dev.convocados.wear.data.api.TeamInfo
 import dev.convocados.wear.data.api.TeamPlayer
@@ -550,5 +552,91 @@ class WearTeamRepositoryTest {
             roster,
         )
         assertTrue(roster.hasPlayers)
+    }
+
+    // ── #1441 in-game substitution: offline survival ──────────────────────
+    // The swap is a full-roster write, so it takes the same durable offline
+    // path as a queued add_player: queue on failure, replay on reconnect.
+
+    @Test
+    fun `a substitution survives offline and replays on reconnect`() = runTest {
+        coEvery { playerDao.observePlayers("e1") } returns flowOf(
+            listOf(
+                WearPlayerEntity("p1", "e1", "Alice", 0, "teamOne"),
+                WearPlayerEntity("p2", "e1", "Bob", 1, "teamTwo"),
+            ),
+        )
+        coEvery { client.updateTeams(any(), any()) } throws IOException("Offline")
+
+        // Swapping the two rows is one write of the exchanged team lists.
+        val offline = repository.updateTeams("e1", listOf("p2"), listOf("p1"))
+        assertTrue(offline.isFailure)
+        coVerify { pendingRosterChangeDao.insert(match { it.eventId == "e1" }) }
+
+        // Reconnected: the queued write replays and is dropped once accepted.
+        val queued = PendingRosterChangeEntity(
+            id = 21L,
+            eventId = "e1",
+            teamOnePlayerIds = "[\"p2\"]",
+            teamTwoPlayerIds = "[\"p1\"]",
+        )
+        coEvery { pendingRosterChangeDao.getAll() } returns listOf(queued)
+        coEvery { client.updateTeams(any(), any()) } returns TeamsResponse(
+            teamOne = TeamInfo(name = "Team 1"),
+            teamTwo = TeamInfo(name = "Team 2"),
+            maxPlayers = 10,
+        )
+
+        assertEquals(1, repository.syncPendingRosterChanges())
+        coVerify {
+            client.updateTeams(
+                "e1",
+                match { it.teamOnePlayerIds == listOf("p2") && it.teamTwoPlayerIds == listOf("p1") },
+            )
+        }
+        coVerify { pendingRosterChangeDao.delete(queued) }
+    }
+
+    // ── Win-chance line: read from the server-gated event payload ──────────
+
+    @Test
+    fun `fetchTeamBalance reads the event payload's balance`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(
+            TeamBalance(percent = listOf(52, 48), balanced = true),
+        )
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertEquals(TeamBalance(percent = listOf(52, 48), balanced = true), result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance stays hidden when the server gates it off`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(teamBalance = null)
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance rejects a malformed percent rather than showing it`() = runTest {
+        coEvery { client.getEventBalance("e1") } returns EventBalanceResponse(
+            TeamBalance(percent = listOf(52), balanced = true),
+        )
+
+        val result = repository.fetchTeamBalance("e1")
+
+        assertTrue(result.isSuccess)
+        assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `fetchTeamBalance returns failure when the payload is unreachable`() = runTest {
+        coEvery { client.getEventBalance("e1") } throws IOException("offline")
+
+        assertTrue(repository.fetchTeamBalance("e1").isFailure)
     }
 }

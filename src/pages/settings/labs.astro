@@ -1,0 +1,13 @@
+---
+export const prerender = true;
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import LabFeaturesPage from "../../components/LabFeaturesPage";
+---
+
+<BaseLayout
+  title="Lab Features — Convocados"
+  mainTransitionName="page-settings-labs"
+  mergePrompt
+>
+  <LabFeaturesPage client:only="react" />
+</BaseLayout>

@@ -39,6 +39,42 @@ export async function findCurrentGamePayment(eventId: string, playerName: string
     : null;
 }
 
+/**
+ * Upsert one player's live row on a Game's roll. `recordPerGameShare` resolves
+ * the target (current Game + EventPlayer) before it posts any ledger money, so
+ * a player with no roster row fails closed instead of leaving an unrepresented
+ * charge on the ledger.
+ */
+export async function upsertCurrentGamePayment(args: {
+  gameId: string;
+  eventPlayerId: string;
+  playerName: string;
+  amount: number;
+  status: string;
+  paidAt: Date | null;
+}): Promise<GamePayment> {
+  return prisma.gamePayment.upsert({
+    where: {
+      gameId_eventPlayerId: { gameId: args.gameId, eventPlayerId: args.eventPlayerId },
+    },
+    create: {
+      gameId: args.gameId,
+      eventPlayerId: args.eventPlayerId,
+      playerName: args.playerName,
+      amount: args.amount,
+      status: args.status,
+      paidAt: args.paidAt,
+    },
+    update: {
+      playerName: args.playerName,
+      amount: args.amount,
+      status: args.status,
+      paidAt: args.paidAt,
+      archivedAt: null,
+    },
+  });
+}
+
 export interface BulkPaidRow {
   playerName: string;
   /** The roll row's share in euros — the credit `recordReceived` must post for it. */

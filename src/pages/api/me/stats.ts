@@ -3,12 +3,14 @@ import { prisma } from "../../../lib/db.server";
 import { getSession } from "../../../lib/auth.helpers.server";
 import { authenticateRequest } from "../../../lib/authenticate.server";
 import { calculateAttendance } from "../../../lib/attendance";
-import { occurrenceRosterNamesMap } from "../../../lib/gameRoster.server";
+import { occurrenceRosterNamesMap, occurrenceTeamsMap, servedTeamsSnapshots } from "../../../lib/gameRoster.server";
+import { settledGameIdsByOccurrence } from "../../../lib/participants.server";
 import { derivePlayerProgress, type FormResult, type PlayerProgressSeason } from "../../../lib/playerProgress";
-import { parseTeamsSnapshot } from "../../../lib/gameSnapshot";
+import type { SnapshotTeams } from "../../../lib/gameSnapshot";
 import { activeSeasonWhere } from "../../../lib/stakesPreview.server";
 import { getSeasonRankPayload } from "../../../lib/seasonRank.server";
 import { tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
+import { normalizeName, resolveBallotName } from "../../../lib/snapshotParticipants";
 
 export const GET: APIRoute = async ({ request }) => {
   // Support both OAuth bearer tokens and session cookies
@@ -92,18 +94,267 @@ export const GET: APIRoute = async ({ request }) => {
       })
     : [];
 
-  // Tally votes per game
-  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string }>>();
+  // Tally votes per game by the canonical participant, the way the MVP
+  // ballot readers resolve them through the linked rows: a vote stored by
+  // Player id carries that row's spelling (`Sam`), a name-path vote carries
+  // the ballot spelling (`SAM`), and both are the same renamed player when
+  // the rows link to one account. Keying by the stored name alone splits
+  // that tally 1+1; keying by lowercase would merge a genuinely distinct
+  // Sam/SAM pair on different accounts. So, mirroring `resolveBallotName`:
+  // the vote's own id row decides and never falls through to a namesake
+  // when it exists unlinked; names resolve exact-case first, then a
+  // normalized row only when it is unique over ALL rows and the
+  // counterpart table's exact row links to the same account. A vote a row
+  // names but no linked row claims stays name-keyed and blocked — its
+  // lowercase name must not award a linked case-variant namesake.
+  type StatRow = { id: string; name: string; userId: string | null };
+  const statRowsByEvent = new Map<string, { players: StatRow[]; eventPlayers: StatRow[] }>();
+  if (allEventIds.length > 0) {
+    const [statPlayers, statEventPlayers] = await Promise.all([
+      prisma.player.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+      prisma.eventPlayer.findMany({
+        where: { eventId: { in: allEventIds } },
+        select: { id: true, name: true, userId: true, eventId: true },
+      }),
+    ]);
+    for (const row of statPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.players.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+    for (const row of statEventPlayers) {
+      const bucket = statRowsByEvent.get(row.eventId) ?? { players: [], eventPlayers: [] };
+      bucket.eventPlayers.push(row);
+      statRowsByEvent.set(row.eventId, bucket);
+    }
+  }
+  // Ballots per history, resolved the way the MVP readers resolve them
+  // (settled Game through the chooser, snapshot only when none resolves):
+  // a pre-fix vote stored under a renamed player's legacy Player id
+  // canonicalises to the ballot entry that row resolved to at write time,
+  // which is not always its own account (see canonicalVote below).
+  const ballotByHistory = new Map<string, string[]>();
+  // The sides each occurrence was played on, served from the durable Game
+  // roster (frozen snapshot only pre-Game) — the same served lineup the
+  // history list shows, so form cannot credit a side the snapshot froze
+  // before a roster edit/rename.
+  const servedTeamsByHistory = new Map<string, string | null>();
+  // The drawn sides from the same replay/roster seam, keyed to each served
+  // row: form computes a letter from these, not by re-parsing the served
+  // snapshot string (a duplicate-player snapshot is unparseable there even
+  // when the Game's durable lineup still names both sides).
+  const teamsByHistory = new Map<string, SnapshotTeams | null>();
+  // The chooser-resolved Game per history, so duplicate histories (the
+  // original row and the advance's outgoing duplicate) can collapse onto
+  // their one Game when occurrences are counted below.
+  const gameIdByHistory = new Map<string, string | null>();
+  // Whether the initial histories/events load (below) failed. The rows
+  // are loaded again later for attendance, so the enrichment and form
+  // fallbacks consult this flag to blank served/ballot for those rows
+  // instead of resurrecting the frozen snapshot via dateTime pairing or
+  // `row.teamsSnapshot` — a transient failure on that one read must not
+  // credit a game (or a win) the durable roster did not record.
+  let initialBallotLoadFailed = false;
+  if (allEventIds.length > 0) {
+    try {
+      const [statHistories, statEvents] = await Promise.all([
+        prisma.gameHistory.findMany({
+          where: { eventId: { in: allEventIds } },
+          select: { id: true, eventId: true, dateTime: true, teamsSnapshot: true },
+        }),
+        prisma.event.findMany({
+          where: { id: { in: allEventIds } },
+          select: { id: true, dateTime: true, currentGameId: true },
+        }),
+      ]);
+      const statEventById = new Map(statEvents.map((e) => [e.id, e]));
+      const historiesByStatEvent = new Map<string, typeof statHistories>();
+      for (const h of statHistories) {
+        const list = historiesByStatEvent.get(h.eventId) ?? [];
+        list.push(h);
+        historiesByStatEvent.set(h.eventId, list);
+      }
+      for (const [eid, rowsForEvent] of historiesByStatEvent) {
+        const statEvent = statEventById.get(eid);
+        if (!statEvent) {
+          // Same isolation as the chooser/ballot catch below: no event row
+          // means no chooser/served resolution for this event, so blank it
+          // instead of letting enrichment/form resurrect the snapshot.
+          for (const h of rowsForEvent) {
+            servedTeamsByHistory.set(h.id, null);
+            ballotByHistory.set(h.id, []);
+          }
+          continue;
+        }
+        const blankServed = () => {
+          for (const h of rowsForEvent) servedTeamsByHistory.set(h.id, null);
+        };
+        let gameIds: Awaited<ReturnType<typeof settledGameIdsByOccurrence>>;
+        try {
+          gameIds = await settledGameIdsByOccurrence(
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              event: statEvent,
+              latestHistory: { id: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot },
+            })),
+          );
+          for (const [historyId, gameId] of gameIds) gameIdByHistory.set(historyId, gameId);
+          const namesByHistory = await occurrenceRosterNamesMap(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              historyId: h.id,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, names] of namesByHistory) ballotByHistory.set(historyId, names);
+        } catch {
+          // Isolated to this event, like the served read below: its form
+          // blanks (served null) rather than resurrecting the frozen teams,
+          // and later events keep their own ballot/chooser/served maps.
+          // The ballot blanks too (present-but-empty), so the enrichment
+          // below takes its ballot branch with no names instead of
+          // re-running this failing read — a persistent failure would
+          // abort the whole response, and a chooser-only failure would
+          // succeed there via dateTime pairing and credit attendance from
+          // the frozen snapshot while the form blanks.
+          blankServed();
+          for (const h of rowsForEvent) ballotByHistory.set(h.id, []);
+          continue;
+        }
+        try {
+          const servedTeams = await servedTeamsSnapshots(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, served] of servedTeams) servedTeamsByHistory.set(historyId, served);
+          // Same resolved occurrences, same `playedFromGame` answer as replay
+          // and the banner. Built only after the served read succeeds and
+          // gated by it below, so a served failure still blanks the form.
+          const occurrenceTeams = await occurrenceTeamsMap(
+            eid,
+            rowsForEvent.map((h) => ({
+              key: h.id,
+              gameId: gameIds.get(h.id) ?? null,
+              historyId: h.id,
+              dateTime: h.dateTime,
+              teamsSnapshot: h.teamsSnapshot,
+            })),
+          );
+          for (const [historyId, teams] of occurrenceTeams) teamsByHistory.set(historyId, teams);
+        } catch {
+          // Blank this event's form — a served null, never the frozen teams;
+          // the ballot resolution above (and the tally it feeds) is unaffected.
+          blankServed();
+        }
+      }
+    } catch {
+      // Ballot resolution is an enhancement over the row-keyed tally below;
+      // a failure keeps the existing per-vote canonicalisation. But the
+      // rows loaded again below must not fall back to the frozen snapshot:
+      // record the failure so enrichment blanks their names and the form
+      // loop serves null instead of `row.teamsSnapshot`.
+      initialBallotLoadFailed = true;
+    }
+  }
+  const canonicalVote = (v: (typeof mvpVotes)[number]): { key: string; userId?: string; blocked?: boolean } => {
+    const fallback = { key: `name:${v.votedForName}` };
+    const rows = statRowsByEvent.get(v.gameHistory.eventId);
+    if (!rows) return fallback;
+    if (!v.votedForPlayerId.startsWith("name:")) {
+      const playerRow = rows.players.find((r) => r.id === v.votedForPlayerId);
+      const idRow = playerRow ?? rows.eventPlayers.find((r) => r.id === v.votedForPlayerId);
+      if (idRow) {
+        if (playerRow?.userId) {
+          // A renamed player's legacy Player row (`Sam`, linked account B
+          // whose EventPlayer is `SAM`) stored pre-fix votes by its id.
+          // Those tallied at write time to the entry the row resolved to:
+          // B's own entry when it was on the ballot, else the same-named
+          // entry (another account) — so the ballot, not the row's
+          // account, decides the award, mirroring buildBallotParticipants.
+          const linkedEP = rows.eventPlayers.find((e) => e.userId === playerRow.userId);
+          const ballot = ballotByHistory.get(v.gameHistoryId);
+          if (ballot?.length && linkedEP && linkedEP.name !== playerRow.name) {
+            const entryForLinkedEP = ballot.find(
+              (n) => resolveBallotName(ballot, n, rows.eventPlayers, rows.players)?.id === linkedEP.id,
+            );
+            const entry = entryForLinkedEP ?? (ballot.includes(playerRow.name) ? playerRow.name : undefined);
+            if (entry) {
+              const entryPlayer = resolveBallotName(ballot, entry, rows.players, rows.eventPlayers, true);
+              const entryEventPlayer = resolveBallotName(ballot, entry, rows.eventPlayers, rows.players);
+              const entryUsers = new Set(
+                [entryPlayer?.userId, entryEventPlayer?.userId].filter((id): id is string => !!id),
+              );
+              if (entryUsers.size === 1) {
+                const [entryUserId] = entryUsers;
+                return { key: `user:${entryUserId}`, userId: entryUserId };
+              }
+              if (entryPlayer || entryEventPlayer) return { ...fallback, blocked: true };
+              return fallback;
+            }
+          }
+          return { key: `user:${playerRow.userId}`, userId: playerRow.userId };
+        }
+        if (idRow.userId) return { key: `user:${idRow.userId}`, userId: idRow.userId };
+        return { ...fallback, blocked: true };
+      }
+    }
+    const nameVote = v.votedForPlayerId.startsWith("name:") ? v.votedForPlayerId.slice(5) : v.votedForName;
+    const rawBallot = ballotByHistory.get(v.gameHistoryId) ?? [];
+    const ballot = rawBallot.length > 0 ? rawBallot : [nameVote];
+    let entryName: string | undefined;
+    if (rawBallot.length > 0) {
+      if (rawBallot.includes(nameVote)) {
+        entryName = nameVote;
+      } else {
+        const normalized = rawBallot.filter((n) => normalizeName(n) === normalizeName(nameVote));
+        entryName = normalized.length === 1 ? normalized[0] : undefined;
+      }
+    } else {
+      entryName = nameVote;
+    }
+    const resolved = entryName
+      ? [
+          resolveBallotName(ballot, entryName, rows.players, rows.eventPlayers, true),
+          resolveBallotName(ballot, entryName, rows.eventPlayers, rows.players),
+        ].filter((r) => r !== undefined)
+      : [];
+    const linkedUsers = new Set(
+      resolved.filter((r) => r.userId).map((r) => r.userId as string),
+    );
+    if (linkedUsers.size === 1) {
+      const [linkedUserId] = linkedUsers;
+      return { key: `user:${linkedUserId}`, userId: linkedUserId };
+    }
+    if (resolved.length > 0) return { ...fallback, blocked: true };
+    const hasNormalizedMatch = rawBallot.length > 0
+      ? rawBallot.some((n) => normalizeName(n) === normalizeName(nameVote))
+      : [...rows.players, ...rows.eventPlayers]
+        .some((r) => normalizeName(r.name) === normalizeName(nameVote));
+    return hasNormalizedMatch ? { ...fallback, blocked: true } : fallback;
+  };
+  const votesByGame = new Map<string, Map<string, { name: string; count: number; eventId: string; userId?: string; blocked?: boolean }>>();
   for (const v of mvpVotes) {
     const gameId = v.gameHistoryId;
     if (!votesByGame.has(gameId)) votesByGame.set(gameId, new Map());
     const gameTally = votesByGame.get(gameId);
     if (!gameTally) continue;
-    const existing = gameTally.get(v.votedForPlayerId);
+    const canonical = canonicalVote(v);
+    const existing = gameTally.get(canonical.key);
     if (existing) {
       existing.count++;
     } else {
-      gameTally.set(v.votedForPlayerId, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId });
+      gameTally.set(canonical.key, { name: v.votedForName, count: 1, eventId: v.gameHistory.eventId, userId: canonical.userId, blocked: canonical.blocked });
     }
   }
 
@@ -188,22 +439,64 @@ export const GET: APIRoute = async ({ request }) => {
     const mvps = Array.from(gameTally.values()).filter((t) => t.count === maxVotes);
     for (const mvp of mvps) {
       const playerName = playerNameByEvent.get(mvp.eventId);
-      if (playerName && mvp.name.toLowerCase() === playerName.toLowerCase()) {
+      // A canonically resolved winner is awarded by account, never by a
+      // lowercase name a distinct case-variant namesake would also match;
+      // the name comparison remains only for votes no row resolves.
+      const isMine = mvp.userId
+        ? mvp.userId === userId
+        : mvp.blocked
+          ? false
+          : !!playerName && mvp.name.toLowerCase() === playerName.toLowerCase();
+      if (isMine) {
         totalMvpAwards++;
         mvpAwardsByEvent.set(mvp.eventId, (mvpAwardsByEvent.get(mvp.eventId) ?? 0) + 1);
       }
     }
   }
 
-  // Who-played from the durable Game roster, snapshot residue as fallback (mrcokrf9)
+  // Who-played from the same resolved ballot the vote tally uses (durable
+  // Game through the chooser, snapshot only when none resolves), so attendance
+  // and progress cannot disagree with the ballot/banner after a kickoff edit.
   const enrichedHistoryByEvent = new Map(
     await Promise.all(
       [...historyByEvent.entries()].map(async ([eid, rows]) => {
-        const namesByKey = await occurrenceRosterNamesMap(
-          eid,
-          rows.map((h) => ({ key: h.dateTime.toISOString(), dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
-        );
-        return [eid, rows.map((h) => ({ ...h, playerNames: namesByKey.get(h.dateTime.toISOString()) ?? [] }))] as const;
+        // One Game, one occurrence: the original history and the advance's
+        // outgoing duplicate resolve to the same Game, so counting both
+        // would double-count attendance and form. Prefer the sibling
+        // carrying the frozen snapshot (as `loadReplayGames` does); rows
+        // with no resolved Game still count individually.
+        const collapse = <T extends { id: string; dateTime: Date; teamsSnapshot: string | null }>(list: T[]): T[] => {
+          const byGameId = new Map<string, T>();
+          for (const row of list) {
+            const gameId = gameIdByHistory.get(row.id) ?? null;
+            const key = gameId ?? `history:${row.id}`;
+            const kept = byGameId.get(key);
+            if (!kept || (kept.teamsSnapshot === null && row.teamsSnapshot !== null)) {
+              byGameId.set(key, row);
+            }
+          }
+          return [...byGameId.values()].sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
+        };
+        if (initialBallotLoadFailed) {
+          // The initial load failed, so no ballot/served resolution ran for
+          // any event: blank this event's names and served teams instead
+          // of re-reading via dateTime pairing, which would credit the
+          // frozen snapshot for a re-timed occurrence.
+          for (const h of rows) servedTeamsByHistory.set(h.id, null);
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
+        }
+        if (rows.every((h) => ballotByHistory.has(h.id))) {
+          return [eid, collapse(rows.map((h) => ({ ...h, playerNames: ballotByHistory.get(h.id) ?? [] })))] as const;
+        }
+        // Partial ballot: some row of this event never resolved through
+        // the chooser (e.g. it settled after the ballot load). Blank the
+        // whole event — names and served teams — rather than re-reading
+        // by dateTime pairing, which would miss a re-timed Game and
+        // resurrect the frozen snapshot names/side, disagreeing with the
+        // rows the chooser already resolved. Same blanking as a failed
+        // fallback read, scoped to this event only.
+        for (const h of rows) servedTeamsByHistory.set(h.id, null);
+        return [eid, collapse(rows.map((h) => ({ ...h, playerNames: [] as string[] })))] as const;
       }),
     ),
   );
@@ -244,7 +537,7 @@ export const GET: APIRoute = async ({ request }) => {
 
   // ── Player progress (engagement block) ──────────────────────────────────
   // Derived from the rows already loaded above: enriched rosters give played
-  // games / co-players / quest / streaks, snapshots+scores give form.
+  // games / co-players / quest / streaks, served teams+scores give form.
   const myNames = new Set([...playerNameByEvent.values()].map((n) => n.toLowerCase()));
   const hasMe = (names: string[] | undefined, eventId: string) => {
     const mine = (playerNameByEvent.get(eventId) ?? "").toLowerCase();
@@ -261,7 +554,24 @@ export const GET: APIRoute = async ({ request }) => {
     for (const row of rows) {
       if (row.status !== "played" || !hasMe(row.playerNames, eid)) continue;
       let result: FormResult | null = null;
-      const teams = parseTeamsSnapshot(row.teamsSnapshot);
+      // Served teams (durable Game roster, frozen only pre-Game) decide the
+      // side — never a served `null` falling back to the frozen snapshot,
+      // which would resurrect a ghost side on an emptied roster.
+      // A row absent from the served map never serves the frozen
+      // snapshot: a successful resolution sets an entry for every row
+      // (pre-Game rows carry their frozen teams as that entry), so
+      // absence is a failure blank, like the initial-load flag above.
+      const servedSnapshot = initialBallotLoadFailed
+        ? null
+        : servedTeamsByHistory.has(row.id)
+          ? servedTeamsByHistory.get(row.id) ?? null
+          : null;
+      // Form sides come from the structured replay/roster lineup, not from
+      // re-parsing the served snapshot string: a Game's durable draw still
+      // names both sides when its served snapshot carries a duplicate player
+      // (which `parseTeamsSnapshot` rejects like standings does). A null
+      // served read still blanks the letter — failure/fail-closed unchanged.
+      const teams = servedSnapshot !== null ? teamsByHistory.get(row.id) ?? null : null;
       if (teams && row.scoreOne !== null && row.scoreTwo !== null) {
         const mine = (playerNameByEvent.get(eid) ?? "").toLowerCase();
         const idx = teams.findIndex((t) => t.players.some((n) => n.toLowerCase() === mine));

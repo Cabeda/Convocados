@@ -1,0 +1,13 @@
+---
+export const prerender = true;
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import FeatureFlagsPage from "../../components/FeatureFlagsPage";
+---
+
+<BaseLayout
+  title="Feature Flags — Convocados"
+  mainTransitionName="page-admin"
+  mergePrompt
+>
+  <FeatureFlagsPage client:only="react" />
+</BaseLayout>

@@ -39,6 +39,10 @@ export interface RecapPhaseInput {
 export function recapPhase(input: RecapPhaseInput): RecapPhase {
   const { hasLastGame, cancelled, weekly, nextKickoff, role, taskCount, seen, owesShare, addScorePending } = input;
   if (!hasLastGame || cancelled) return "hidden";
+  // The post-game banner is for people who played the game (plus signed-out
+  // visitors, who get the result and a sign-in row). Benched or absent viewers
+  // get nothing, even if they manage the event or appear on a payment roll.
+  if (role !== "played" && role !== "signedOut") return "hidden";
 
   const now = typeof input.now === "number" ? input.now : input.now.getTime();
   // A one-off never hides the recap: there is no next game to make room for.
@@ -48,11 +52,7 @@ export function recapPhase(input: RecapPhaseInput): RecapPhase {
     return owesShare || addScorePending ? "reminder" : "hidden";
   }
 
-  // Players and signed-out visitors see the full card until they have seen it
-  // and have nothing left. Anyone else (an admin who did not play) gets it only
-  // while they have something to do.
-  const engaged = role === "played" || role === "signedOut";
-  if (taskCount > 0 || (engaged && !seen)) return "full";
+  if (taskCount > 0 || !seen) return "full";
   return "strip";
 }
 

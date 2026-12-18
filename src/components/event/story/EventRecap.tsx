@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Stack } from "@mui/material";
 import { useLocale } from "~/lib/useT";
+import { useFeatureFlags } from "~/lib/useFeatureFlags";
 import { formatDateInTz } from "~/lib/timezones";
 import { formatMoneyCompact } from "~/lib/money";
 import {
@@ -15,6 +16,8 @@ import { useSelfReport } from "./useSelfReport";
 
 export interface EventRecapProps {
   eventId: string;
+  eventTitle?: string;
+  eventLocation?: string;
   initialStatus: PostGameStatus | null | undefined;
   viewerName: string | null;
   isAuthenticated: boolean;
@@ -66,6 +69,7 @@ export const lastRecapShape = (eventId: string): "full" | "strip" | null => {
  */
 export function EventRecap(p: EventRecapProps) {
   const { locale, t } = useLocale();
+  const flags = useFeatureFlags();
   const { status: serverStatus, loaded, refresh, setPaused } = usePostGameStatus(p.eventId, p.initialStatus);
   const [optimistic, setOptimistic] = useState<Optimistic>({});
   const [open, setOpen] = useState<boolean | null>(null);
@@ -205,7 +209,7 @@ export function EventRecap(p: EventRecapProps) {
       )}
       {(phase === "full" || phase === "strip") && (
         <LastGameRecap
-          eventId={p.eventId} status={status} expanded={expanded} canCollapse={pending === 0}
+          eventId={p.eventId} eventTitle={p.eventTitle} eventLocation={p.eventLocation} journeyEnabled={flags.multiGroupJourney} status={status} expanded={expanded} canCollapse={pending === 0}
           onToggle={onToggle} dateLabel={dateLabel} role={role} viewerName={p.viewerName} viewerNames={status.viewerNames}
           tasks={tasks} summary={summary} outcome={outcome} onChanged={refresh}
           activeSeason={p.activeSeason} rankingOn={p.rankingOn} canViewRanking={p.canManage}

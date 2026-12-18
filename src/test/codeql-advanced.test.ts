@@ -41,7 +41,9 @@ describe("advanced CodeQL preparation preserves the security boundary", () => {
       for (const step of job.steps.filter(step => step.uses)) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
       expect(job.steps.find(step => step.uses?.includes("/init@"))).toMatchObject({ uses: `github/codeql-action/init@${actionPin}`, with: { languages: "${{ matrix.language }}", "build-mode": "${{ matrix.build-mode }}", "dependency-caching": true } });
       const init = job.steps.find(step => step.uses?.includes("/init@"))!;
-      expect(job.steps.map(step => step.with?.["build-mode"])).not.toContain("none");
+      // No `with.build-mode` assertion here: init's only value is the literal
+      // `${{ matrix.build-mode }}`, so `not.toContain("none")` could never fail.
+      // The matrix assertion above pins every leg's resolved mode instead.
       expect(init.with).not.toHaveProperty("queries");
       expect(init.with).not.toHaveProperty("config-file");
       expect(init.with).not.toHaveProperty("config");
@@ -53,12 +55,23 @@ describe("advanced CodeQL preparation preserves the security boundary", () => {
       const build = job.steps.find(step => step.name === "Build Android for CodeQL");
       expect(build).toMatchObject({ if: "matrix.language == 'java-kotlin'", "working-directory": "android-app" });
       expect(build?.run).toContain("./gradlew :app:assembleDebug :wear:assembleDebug");
-      // The Gradle build cannot resolve :app without the Firebase config this repo gitignores.
-      expect(job.steps.some(step => step.name === "Create placeholder google-services.json" && step.if === "matrix.language == 'java-kotlin'")).toBe(true);
-      const at = (needle: string) => job.steps.findIndex(step => step.name === needle || step.uses?.includes(needle));
+      // The Gradle build cannot resolve :app without the Firebase config this
+      // repo gitignores. One shared script call replaces the two inline writes;
+      // the `if` keeps it on the java-kotlin leg only.
+      const placeholders = job.steps.filter(step => step.run?.includes("scripts/ci/android-placeholders.sh"));
+      expect(placeholders).toHaveLength(1);
+      expect(placeholders[0]).toMatchObject({ if: "matrix.language == 'java-kotlin'", run: "sh scripts/ci/android-placeholders.sh" });
+      const at = (needle: string) => job.steps.findIndex(step => step.name === needle || step.uses?.includes(needle) || step.run?.includes(needle));
+      expect(at("android-placeholders.sh")).toBeLessThan(at("/init@"));
       expect(at("/init@")).toBeLessThan(at("Build Android for CodeQL"));
       expect(at("Build Android for CodeQL")).toBeLessThan(at("/analyze@"));
     }
+  });
+  it("keeps the placeholder payload in one script, not inline in the workflow", () => {
+    const raw = readFileSync(".github/workflows/codeql-advanced.yml", "utf8");
+    expect(raw.match(/scripts\/ci\/android-placeholders\.sh/g)).toHaveLength(2);
+    expect(raw).not.toContain("cat > app/google-services.json");
+    expect(raw).not.toContain("GOOGLE_SERVER_CLIENT_ID=placeholder.apps.googleusercontent.com");
   });
   it("never uploads validation results to Code Scanning, including failed diagnostics", () => {
     const job = workflow.jobs.validate;

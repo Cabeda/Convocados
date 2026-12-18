@@ -22,6 +22,8 @@ permissions: {}
 env:
   FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
   FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
+  FACTORY_BLOCKED_LABEL: ${{ vars.FACTORY_BLOCKED_LABEL }}
+  FACTORY_ATTEMPTS_PER_TASK: ${{ vars.FACTORY_ATTEMPTS_PER_TASK }}
 
 jobs:
   pick:
@@ -33,7 +35,7 @@ jobs:
          contains(github.event.comment.body, '/factory agree') ||
          (vars.FACTORY_APP_SLUG != '' && contains(github.event.comment.body, vars.FACTORY_APP_SLUG))))) &&
       ((github.event_name != 'issues' && github.event_name != 'pull_request_target') ||
-       github.event.label.name == 'factory:blocked' || github.event.label.name == 'needs-human')
+       github.event.label.name == (vars.FACTORY_BLOCKED_LABEL || 'factory:blocked') || github.event.label.name == 'needs-human')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -48,9 +50,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -86,14 +99,26 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -101,6 +126,9 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"issues":"write"}'
       - name: Apply triage offers under the configured autonomy level
+        # Re-check paused at step time too: a pause flipped while this job
+        # queued or minting its token must not post offers.
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_READY_LABEL: ${{ vars.FACTORY_READY_LABEL }}
@@ -109,7 +137,9 @@ jobs:
 
   decide:
     needs: pick
-    if: needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'
+    # Re-check paused here too: pick passing does not stop a pause flipped in
+    # afterwards from posting acks and stripping holds while paused.
+    if: vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.targets != '' && needs.pick.outputs.targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -129,14 +159,26 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -144,6 +186,9 @@ jobs:
           legacy-key: ${{ secrets.FACTORY_APP_KEY }}
           permissions: '{"issues":"write","pull_requests":"write"}'
       - id: decisions
+        # Re-check paused at step time too: a pause flipped in while this leg
+        # was queued or minting its token must not post acks or strip holds.
+        if: vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
@@ -174,9 +219,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -201,7 +257,11 @@ jobs:
           FACTORY_LEASE_TTL_HOURS: ${{ vars.FACTORY_LEASE_TTL_HOURS }}
         run: bash scripts/factory/wake.sh
       - name: Complete the successful wake
-        if: steps.decisions.outputs.resumed == 'true'
+        # Re-check paused at completion time: wake.sh exits 0 without
+        # dispatching when paused, so a pause flipped in after pick would
+        # otherwise strip the pending label for a wake that never happened
+        # and strand the Change with no tracked label.
+        if: steps.decisions.outputs.resumed == 'true' && vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_DECISION_TARGET: ${{ matrix.issue }}

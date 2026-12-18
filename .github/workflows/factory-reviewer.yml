@@ -52,6 +52,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      checks: read
     outputs:
       pr: ${{ steps.pick.outputs.pr }}
     steps:
@@ -59,9 +60,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -72,6 +84,7 @@ jobs:
           # The picker verifies the Reviewer's signature, so a forged marker
           # cannot make it skip a Change it should read.
           FACTORY_APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
+          FACTORY_REVIEW_APP_ID: ${{ vars.FACTORY_APP_ID }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           DISPATCH_PR: ${{ inputs.pr }}
@@ -120,7 +133,7 @@ jobs:
         run: gh workflow run factory-reviewer.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f pr="$PR"
 
   # Expert lenses, isolated by construction. The picker (trusted main only)
-  # chooses at most two daily/* lenses from the diff's changed paths; each
+  # chooses at most three daily/* lenses from the diff's changed paths; each
   # runs here, on this job's own runner, and writes findings JSON under
   # .factory-lenses/. That filesystem is discarded when the job ends — the
   # only thing carried into the reviewer job is the findings artifact. A lens
@@ -146,15 +159,26 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -186,6 +210,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_MODEL_CHAIN: ${{ vars.FACTORY_MODEL_CHAIN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -287,9 +312,20 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       - name: Set the committer identity
         # The action commits whatever the agent leaves in the tree — now
         # including the Reviewer's verdict file — so every agent workflow needs
@@ -314,7 +350,7 @@ jobs:
 
       - name: Mint an installation token for our App
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -385,12 +421,13 @@ jobs:
           name: factory-lenses
           path: .factory-lenses
       - name: Review the Change
-        if: github.event_name != 'pull_request' || steps.current.outputs.current == 'true'
+        if: vars.FACTORY_PAUSED != 'true' && (github.event_name != 'pull_request' || steps.current.outputs.current == 'true')
         timeout-minutes: 60
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+          FACTORY_MODEL_CHAIN: ${{ vars.FACTORY_MODEL_CHAIN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -414,7 +451,7 @@ jobs:
 
             Expert lens findings, when present, are JSON files at `.factory-lenses/<lens>.json`,
             produced before this step by isolated lens runs the workflow picked from the diff's
-            changed paths (`scripts/factory/pick-lenses.mjs`, at most two). Read each present
+            changed paths (`scripts/factory/pick-lenses.mjs`, at most three). Read each present
             file, re-judge every claim yourself against the files, and attribute what survives
             by lens (`[ux] …`), per `.opencode/agents/reviewer.md` → Expert lenses. A missing
             file means that lens was not picked, produced nothing, or failed — name the lenses
@@ -464,7 +501,7 @@ jobs:
 
   publish:
     needs: [pick, reviewer]
-    if: always() && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''
+    if: always() && vars.FACTORY_PAUSED != 'true' && needs.pick.outputs.pr != '' && needs.reviewer.outputs.expected != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -480,9 +517,20 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
-          ref: v1.15.0
+          ref: b23021c7f6d531aa623688044f2c4faa34de308f
+      # The workflow ref selects the runtime; the variable selects the revision
+      # markers stamp. Fail closed if they disagree (or the variable is unset).
+      - name: Verify the materialized runtime matches the stamped pin
+        env:
+          FACTORY_RUNTIME_SHA: ${{ vars.FACTORY_RUNTIME_SHA }}
+        run: |
+          head_sha="$(git -C .factory-runtime rev-parse HEAD)"
+          if [ -z "${FACTORY_RUNTIME_SHA:-}" ] || [ "$head_sha" != "$FACTORY_RUNTIME_SHA" ]; then
+            echo "::error title=Runtime pin mismatch::materialized $head_sha != FACTORY_RUNTIME_SHA ${FACTORY_RUNTIME_SHA:-<unset>}; refusing to stamp markers"
+            exit 1
+          fi
       # continue-on-error mirrors the lenses download: a dead reviewer leaves
       # no artifact, and publishing must still mint and synthesize the refuse.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -492,7 +540,8 @@ jobs:
           path: .factory-review
       - name: Mint review publishing token
         id: publisher
-        uses: Cabeda/mordecai/.github/actions/factory-token@6d94d24803fdf35804b9d2066191fcb57e3f538b # v1.15.0
+        if: vars.FACTORY_PAUSED != 'true'
+        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
         with:
           role: reviewer
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -505,7 +554,7 @@ jobs:
         # The agent writes the body; this step signs the head with the App key,
         # appends both markers, and posts. The Fixer's job never holds the key,
         # so a prompt-injected Fixer cannot write an approval the gate accepts.
-        if: always()
+        if: always() && vars.FACTORY_PAUSED != 'true'
         env:
           GH_TOKEN: ${{ steps.publisher.outputs.token }}
           APP_KEY: ${{ secrets.FACTORY_REVIEW_KEY || secrets.FACTORY_APP_KEY }}
@@ -650,7 +699,7 @@ jobs:
           fi
 
       - name: Publish current-head review check
-        if: always() && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''
+        if: always() && vars.FACTORY_PAUSED != 'true' && steps.publisher.outputs.token != '' && needs.reviewer.outputs.expected != ''
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         env:
           EXPECTED_HEAD: ${{ needs.reviewer.outputs.expected }}

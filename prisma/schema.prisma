@@ -42,6 +42,7 @@ model User {
   rsvpsActedOn            Rsvp[]            @relation("RsvpActedBy")
   priorityConfirmations   PriorityConfirmation[]
   eventInvites            EventInvite[]
+  eventBans               EventBan[]
   adminEvents             EventAdmin[]  @relation("EventAdmins")
   followedEvents          EventFollow[] @relation("EventFollows")
   notifications           InAppNotification[] @relation("UserNotifications")
@@ -62,6 +63,7 @@ model User {
   crewProposalInvitesSent  CrewProposalInvite[] @relation("CrewProposalInviteSender")
   claimedCrewProposalInvites CrewProposalInvite[] @relation("CrewProposalInviteClaimer")
   standingTeamMemberships StandingTeamMember[]
+  featureFlags            UserFeatureFlag[]
 }
 
 model Session {
@@ -172,6 +174,7 @@ model Event {
   priorityEnrollments PriorityEnrollment[]
   priorityConfirmations PriorityConfirmation[]
   invites         EventInvite[]
+  bans            EventBan[]
   admins          EventAdmin[]
   followers        EventFollow[]
   deviceFollowers  DeviceEventFollow[]
@@ -186,6 +189,8 @@ model Event {
   games           Game[]
   eventPlayers    EventPlayer[]
   seasons         Season[]
+  // A persistent Crew belongs to an Event, not to one Season (slice 1 of #2339).
+  crews           Crew[]        @relation("CrewEvent")
   // ADR 0059: fixed Season calendar, created automatically. Null = manual dates.
   // "quarterly" | "yearly" | "portuguese-league"
   seasonCadence   String?
@@ -488,6 +493,12 @@ model EventPlayer {
   paidGames      Game[]          @relation("GamePayer")
   seasonMemberships SeasonMembership[]
 
+  // Persistent Crew identity (slice 1 of #2339). Captain/deputy are roles held
+  // by an account-linked EventPlayer; the pool is an M2M with Crew.
+  captainOfCrews      Crew[]          @relation("CrewCaptainPlayer")
+  deputyOfCrews       Crew[]          @relation("CrewDeputyPlayer")
+  crewPoolMemberships CrewPoolMember[]
+
   // ADR 0025: per-event invite opt-out — "not interested in this event anymore".
   // Reversible; cleared automatically on rejoin. Excluded from RSVP/recruitment
   // pings, suggestions, and PlayerInvite creation.
@@ -522,6 +533,9 @@ model Season {
   updatedAt             DateTime  @updatedAt
   memberships           SeasonMembership[]
   crews                 Crew[]
+  // A SeasonEntry is a persistent Crew registered into this Season — distinct
+  // from the Crew identity itself (slice 1 of #2339).
+  entries               SeasonEntry[]
   crewProposals         CrewProposal[]
   crewProposalInvites   CrewProposalInvite[]
   rankSnapshot          SeasonRankSnapshot?
@@ -552,6 +566,10 @@ model SeasonMembership {
   eventPlayer    EventPlayer  @relation(fields: [eventPlayerId], references: [id], onDelete: Cascade)
   crewId         String?
   crew           Crew?        @relation(fields: [crewId], references: [id], onDelete: SetNull)
+  // Confirmed roster of a SeasonEntry (slice 1 of #2339). Null while a member
+  // has no confirmed entry; SetNull keeps the membership if an entry is removed.
+  seasonEntryId  String?
+  seasonEntry    SeasonEntry? @relation(fields: [seasonEntryId], references: [id], onDelete: SetNull)
   userId         String
   user           User         @relation("SeasonMembershipUser", fields: [userId], references: [id], onDelete: Cascade)
   proposedCrewProposals CrewProposal[] @relation("CrewProposalProposer")
@@ -567,19 +585,38 @@ model SeasonMembership {
   @@unique([seasonId, userId])
   @@index([eventPlayerId])
   @@index([userId])
+  @@index([seasonEntryId])
 }
 
+/// A Crew is now a persistent, Event-scoped identity rather than a row inside
+/// one Season (slice 1 of #2339). `seasonId` is kept as the nullable legacy
+/// origin so existing rows and writers keep working; `eventId` is the real
+/// scope and is backfilled from the origin Season by the migration. The
+/// (eventId, name) uniqueness that replaces the legacy (seasonId, name) key
+/// lands with slice 7's merge run — preview only here.
 model Crew {
   id           String             @id @default(cuid())
-  seasonId     String
-  season       Season             @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  seasonId     String?
+  season       Season?            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  eventId      String?
+  event        Event?             @relation("CrewEvent", fields: [eventId], references: [id], onDelete: Cascade)
   name         String
   sortOrder    Int                @default(0)
+  // Persistent identity state; no writer changes these in slice 1.
+  status              String  @default("active") // "active" | "dormant" | "archived"
+  lookingForPlayers   Boolean @default(false)
   memberships  SeasonMembership[]
-  // At most one captain per crew (#1442). "The captain is a member of this crew"
-  // is application code: SQLite cannot express it.
+  // Legacy per-Season captain, kept and synced on nomination accept / setup
+  // clear. "The captain is a member of this crew" is application code.
   captainMembershipId String?             @unique
   captainMembership   SeasonMembership?   @relation("CrewCaptain", fields: [captainMembershipId], references: [id], onDelete: SetNull)
+  // Persistent captain/deputy, independent of any Season membership.
+  captainEventPlayerId String?
+  captainEventPlayer   EventPlayer? @relation("CrewCaptainPlayer", fields: [captainEventPlayerId], references: [id], onDelete: SetNull)
+  deputyEventPlayerId  String?
+  deputyEventPlayer    EventPlayer? @relation("CrewDeputyPlayer", fields: [deputyEventPlayerId], references: [id], onDelete: SetNull)
+  poolMembers  CrewPoolMember[]
+  seasonEntries SeasonEntry[]
   approvedProposal CrewProposal? @relation("CrewProposalApprovedCrew")
   targetProposals  CrewProposal[] @relation("CrewProposalTarget")
   // The standing team this crew is a snapshot of (#1481). Nullable, no backfill.
@@ -591,7 +628,46 @@ model Crew {
   @@unique([seasonId, name])
   @@unique([seasonId, sortOrder])
   @@index([seasonId])
+  @@index([eventId])
   @@index([standingTeamId])
+}
+
+/// M2M between a Crew and account-linked EventPlayers who can be drafted into
+/// it (slice 1 of #2339). "Account-linked" is the `canJoinCrewPool`
+/// application gate in `src/lib/persistentCrews.ts`: SQLite cannot express it
+/// as a foreign key. No HTTP writer lands in this slice.
+model CrewPoolMember {
+  id            String      @id @default(cuid())
+  crewId        String
+  crew          Crew        @relation(fields: [crewId], references: [id], onDelete: Cascade)
+  eventPlayerId String
+  eventPlayer   EventPlayer @relation(fields: [eventPlayerId], references: [id], onDelete: Cascade)
+  addedAt       DateTime    @default(now())
+
+  @@unique([crewId, eventPlayerId])
+  @@index([eventPlayerId])
+}
+
+/// A persistent Crew registered into one Season (slice 1 of #2339). Distinct
+/// from the Crew identity: the entry holds the Season-specific confirmed
+/// roster (SeasonMembership.seasonEntryId), a display name frozen after
+/// approval, the entry state and an optional goal.
+model SeasonEntry {
+  id          String             @id @default(cuid())
+  seasonId    String
+  season      Season             @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  crewId      String
+  crew        Crew               @relation(fields: [crewId], references: [id], onDelete: Cascade)
+  state       String             @default("draft") // "draft" | "pending" | "approved" | "rejected" | "withdrawn"
+  /// Frozen from the Crew name once the entry is approved; null before that.
+  displayName String?
+  goal        String?
+  memberships SeasonMembership[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([seasonId, crewId])
+  @@index([crewId])
 }
 
 // A team that lives between seasons: its identity is the row (#1481).
@@ -980,6 +1056,9 @@ model NotificationPreferences {
   // ADR 0018: Organizer daily digest mode
   digestMode           Boolean  @default(false)
   digestTime           String   @default("09:00") // HH:MM in user's timezone
+  // IANA zone the time was picked in. Null = legacy row: keep the old
+  // server-local reading until the user next saves a summary time.
+  digestTimezone       String?
   // When the daily digest last went out; the cron's once-a-day claim.
   digestLastSentAt     DateTime?
 
@@ -1000,6 +1079,26 @@ model AppPushToken {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([userId])
+}
+
+// ── Instance feature flags ────────────────────────────────────────────────────
+
+model FeatureFlag {
+  name      String   @id
+  enabled   Boolean  @default(false)
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+model UserFeatureFlag {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  enabled   Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, name])
   @@index([userId])
 }
 
@@ -1100,6 +1199,21 @@ model PlayerInvite {
 // ── Event access control ──────────────────────────────────────────────────────
 
 model EventInvite {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@index([userId])
+}
+
+// Per-event owner ban: the account can never (re)join this event, even by
+// direct add or invite accept. Reversible by deleting the row (unban).
+model EventBan {
   id        String   @id @default(cuid())
   eventId   String
   event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)

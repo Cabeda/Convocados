@@ -103,6 +103,27 @@ data class TeamsResponse(
     val maxPlayers: Int,
 )
 
+/**
+ * Each side's win chance, in whole percent, from the event payload's
+ * `teamBalance` field. The server computes it with the same shared view web and
+ * phone use, and gates it there (ratings tracked, two teams drawn, competitive
+ * data visible to this viewer), so the watch shows exactly what they show.
+ */
+@Serializable
+data class TeamBalance(
+    val percent: List<Int> = emptyList(),
+    val balanced: Boolean = false,
+)
+
+/**
+ * Minimal parse of `GET /api/events/{id}` for the teams screen. The full event
+ * payload is large; only the already-gated balance line is read from it.
+ */
+@Serializable
+data class EventBalanceResponse(
+    val teamBalance: TeamBalance? = null,
+)
+
 @Serializable
 data class UpdateTeamsRequest(
     val teamOnePlayerIds: List<String>,

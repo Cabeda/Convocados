@@ -125,6 +125,8 @@ import dev.convocados.ui.screen.event.story.weekdayOf
 import dev.convocados.ui.screen.event.story.ManageLineupSheet
 import dev.convocados.ui.screen.event.story.TeamsSection
 import dev.convocados.ui.screen.event.story.WhoCollects
+import dev.convocados.ui.screen.payments.PayerCardViewModel
+import dev.convocados.ui.screen.seasons.PollWhileResumed
 import dev.convocados.ui.screen.event.story.paymentDetailsUrl
 import dev.convocados.ui.screen.event.story.TeamsUi
 import dev.convocados.ui.screen.event.story.benchWithoutDrawn
@@ -170,6 +172,8 @@ import dev.convocados.ui.screen.event.story.without
 import dev.convocados.ui.screen.event.story.nextGamePhaseOf
 import dev.convocados.ui.screen.event.story.reorderedIds
 import dev.convocados.ui.screen.event.story.rosterOpen
+import dev.convocados.ui.screen.event.story.shouldCloseManageSheet
+import dev.convocados.ui.screen.event.story.showErrorAsSnackbar
 import dev.convocados.ui.theme.expressiveMotion
 import dev.convocados.ui.theme.expressiveTokens
 import dev.convocados.util.buildRankExplainerUrl
@@ -194,6 +198,9 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+
+/** Web `EventPage` re-reads the event every 10s while visible; the phone matches that cadence for the live score. */
+private const val LIVE_SCORE_POLL_MS = 10_000L
 
 data class EventScreenState(
     val loading: Boolean = true,
@@ -282,6 +289,17 @@ data class EventScreenState(
     val addedHereNames: Set<String> = emptySet(),
     /** A refused add, named so the page can say it in the viewer's language (the web's rosterErrors): never the server's English. */
     val rosterAddError: RosterAddErrorNotice? = null,
+    /**
+     * The single "Know this player?" pair on screen. Null hides the deck (signed out,
+     * ineligible, ratings off, nothing pending). Names and progress only — never a rating.
+     */
+    val knowNext: KnowPlayerNext? = null,
+    /** A post-add offer targets the just-added name; null is the event page's general queue. */
+    val knowPreferred: String? = null,
+    /** An answer is posting: buttons and swipe stay disabled until the server replies. */
+    val knowBusy: Boolean = false,
+    /** A non-skip answer finished the queue, so show the acknowledgement (skip stays silent). */
+    val knowDoneAcknowledged: Boolean = false,
 )
 
 /** Why an add was refused, in the viewer's own words on screen — the web's `rosterErrorMessage` kinds. */
@@ -399,6 +417,13 @@ class EventDetailViewModel @Inject constructor(
 ) : ViewModel() {
     private val _eventId = MutableStateFlow<String?>(null)
     private val _optimisticTeamResults = MutableStateFlow<List<TeamResult>?>(null)
+
+    /**
+     * Monotonic generation for the live score. Every write that lands (initial load, a local tap, a
+     * successful background read) bumps it; a read that began before a newer write landed is dropped
+     * so an older answer can never overwrite a newer score on screen.
+     */
+    private var scoreGeneration = 0
 
     /** Names this device added to the event (guest rows): closes the signed-out entry and lets the visitor take the row back. */
     private val addedHere = _eventId.flatMapLatest { id ->
@@ -555,6 +580,8 @@ class EventDetailViewModel @Inject constructor(
             val seededPayments = if (_state.value.postGamePaymentsDirty)
                 _state.value.postGamePayments
             else postGame?.paymentsSnapshot
+            // A load is authoritative: invalidate any score read that began before this snapshot.
+            scoreGeneration++
             _state.value = _state.value.copy(
                 loading = false, refreshing = false, postGame = postGame, myRsvp = myRsvp, knownPlayers = known,
                 refreshFailed = !refreshed,
@@ -576,7 +603,94 @@ class EventDetailViewModel @Inject constructor(
                 coPlayers = coPlayers,
                 liveScore = liveScore,
             )
+            // Web parity: a signed-in participant is asked about a newcomer when
+            // they open the event. A post-add offer owns the shared deck while it
+            // is up, so a refresh must not replace it with the general queue.
+            if (_state.value.knowPreferred == null) loadKnowPlayer(eventId)
         }
+    }
+
+    /**
+     * The general event-page queue. The server decides eligibility (signed-in,
+     * linked player, ratings on, unlocked); an error or an empty answer leaves
+     * the card invisible, exactly like the web component.
+     */
+    fun loadKnowPlayer(eventId: String) = loadKnowPair(eventId, null)
+
+    /** Post-add offer: ask about the player just added, inline in the add panel. */
+    private fun offerKnowPlayerFor(eventId: String, candidate: String) {
+        _state.value = _state.value.copy(knowPreferred = candidate, knowNext = null, knowDoneAcknowledged = false)
+        loadKnowPair(eventId, candidate)
+    }
+
+    /** Leaving the add panel (or an unavailable candidate) hands back to the general queue. */
+    fun dismissKnowPlayerOffer(eventId: String) {
+        if (_state.value.knowPreferred == null) return
+        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+        loadKnowPair(eventId, null)
+    }
+
+    private fun loadKnowPair(eventId: String, candidate: String?) {
+        if (!hasSession.value) return
+        viewModelScope.launch {
+            runCatching { api.fetchKnowPlayerNext(eventId, candidate) }
+                .onSuccess { next ->
+                    val usable = next.takeIf {
+                        !it.done && !it.candidateName.isNullOrBlank() && !it.anchorName.isNullOrBlank()
+                    }
+                    if (usable != null) {
+                        _state.value = _state.value.copy(knowNext = usable, knowDoneAcknowledged = false)
+                    } else if (candidate != null) {
+                        // Not rankable by this adder — fall back to the general queue (web's onUnavailable).
+                        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+                        loadKnowPair(eventId, null)
+                    } else {
+                        _state.value = _state.value.copy(knowNext = null, knowDoneAcknowledged = false)
+                    }
+                }
+                .onFailure {
+                    if (candidate != null) {
+                        _state.value = _state.value.copy(knowPreferred = null, knowNext = null, knowDoneAcknowledged = false)
+                        loadKnowPair(eventId, null)
+                    } else {
+                        _state.value = _state.value.copy(knowNext = null, knowDoneAcknowledged = false)
+                    }
+                }
+        }
+    }
+
+    /** One swipe/tap answer; the server's reply carries the next pair. No vote undo exists server-side. */
+    fun answerKnowPlayer(eventId: String, choice: String) {
+        val current = _state.value.knowNext ?: return
+        val candidate = current.candidateName ?: return
+        val anchor = current.anchorName ?: return
+        if (_state.value.knowBusy) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(knowBusy = true)
+            runCatching { api.postKnowPlayerVote(eventId, candidate, anchor, choice) }
+                .onSuccess { res ->
+                    val next = res.next.takeIf {
+                        !it.done && !it.candidateName.isNullOrBlank() && !it.anchorName.isNullOrBlank()
+                    }
+                    if (next != null) {
+                        _state.value = _state.value.copy(knowNext = next, knowDoneAcknowledged = false)
+                    } else {
+                        // Skipping out of the last pair is not a finish — stay silent.
+                        // Keep knowPreferred so a post-add acknowledgement stays in
+                        // the add panel; clearing it is the panel's dismiss job.
+                        _state.value = _state.value.copy(
+                            knowNext = null,
+                            knowDoneAcknowledged = choice != "skip",
+                        )
+                    }
+                }
+                .onFailure { loadKnowPair(eventId, _state.value.knowPreferred) }
+            _state.value = _state.value.copy(knowBusy = false)
+        }
+    }
+
+    fun dismissKnowPlayerDone() {
+        _state.value = _state.value.copy(knowDoneAcknowledged = false)
     }
 
     /**
@@ -725,6 +839,12 @@ class EventDetailViewModel @Inject constructor(
                     if (autoPayOnJoin.value && _state.value.balance?.callerBalance?.let { it.amount > 0 } == true) {
                         _state.value = _state.value.copy(showPaymentNudge = true)
                     }
+                    // A friend added (not a self-join) can be ranked inline right
+                    // here — the web's post-add deck. Ratings on + signed in are
+                    // re-checked server-side; a self-add is never offered.
+                    if (!link && hasSession.value && event.value?.eloEnabled == true) {
+                        offerKnowPlayerFor(eventId, resolved)
+                    }
                 }
                 .onFailure { e ->
                     if (e is ApiException && e.code == 402) {
@@ -838,6 +958,11 @@ class EventDetailViewModel @Inject constructor(
 
     fun dismissError() {
         _state.value = _state.value.copy(error = null)
+    }
+
+    /** A sheet mutation whose API call reports failure through a callback (a refused reset) joins the shared error seam. */
+    fun reportError(message: String) {
+        _state.value = _state.value.copy(error = message)
     }
 
     fun dismissRosterAddError() {
@@ -1173,8 +1298,27 @@ class EventDetailViewModel @Inject constructor(
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
-                .onSuccess { _state.value = _state.value.copy(liveScore = it) }
+                .onSuccess {
+                    scoreGeneration++
+                    _state.value = _state.value.copy(liveScore = it)
+                }
                 .onFailure { e -> _state.value = _state.value.copy(error = parseApiErrorMessage(e) ?: "Failed to update score") }
+        }
+    }
+
+    /**
+     * Re-read just the score while the event screen is in the foreground, so a goal tapped on another
+     * phone lands without leaving and reopening the screen. A failed read keeps the score already on
+     * screen silently; a read that began before a newer write landed is dropped rather than
+     * overwriting it.
+     */
+    fun refreshLiveScore(eventId: String) {
+        viewModelScope.launch {
+            val startedAtGeneration = scoreGeneration
+            val fresh = runCatching { api.fetchLiveScore(eventId) }.getOrNull() ?: return@launch
+            if (startedAtGeneration != scoreGeneration) return@launch
+            scoreGeneration++
+            _state.value = _state.value.copy(liveScore = fresh)
         }
     }
 
@@ -1496,6 +1640,19 @@ internal fun spotsLabelOf(e: EventDetail): String {
 
 // ── HERO Event Detail Screen ────────────────────────────────────────────
 
+/**
+ * The post-add offer is ViewModel state, which survives a configuration change;
+ * the add panel is composition state, which does not. Clear the offer when the
+ * panel leaves composition, so a recreated page cannot strand a pending pair
+ * with no card to answer it.
+ */
+@Composable
+internal fun DisposeKnowPlayerOfferOnExit(onExit: () -> Unit) {
+    DisposableEffect(Unit) {
+        onDispose { onExit() }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class, ExperimentalPermissionsApi::class)
 @Composable
 fun EventDetailScreen(
@@ -1520,6 +1677,7 @@ fun EventDetailScreen(
     onBackToGames: () -> Unit = {},
     onPlanAnother: () -> Unit = {},
     viewModel: EventDetailViewModel = hiltViewModel(key = "event-detail-$eventId"),
+    payerViewModel: PayerCardViewModel = hiltViewModel(),
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
 ) {
@@ -1555,6 +1713,9 @@ fun EventDetailScreen(
     var resendTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var retractTarget by remember { mutableStateOf<RosterPlayer?>(null) }
     var declinedOpen by remember { mutableStateOf(false) }
+    // Hoisted to screen level so the error snackbar below can yield while the manage sheet is open: the sheet shows
+    // mutation failures inline, and a snackbar behind a modal would be invisible (same hole as the removal Undo).
+    var manageOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Same rule as the snackbars below: a resource read has to happen at
     // composition time or it stops tracking a Configuration change. It lands in
@@ -1634,11 +1795,13 @@ fun EventDetailScreen(
         snackbarHostState.showSnackbar(message = rosterAddErrorMessage, duration = SnackbarDuration.Short)
         viewModel.dismissRosterAddError()
     }
-    LaunchedEffect(state.error) {
+    LaunchedEffect(state.error, manageOpen) {
         val err = state.error ?: return@LaunchedEffect
         // Only surface transient mutation errors here; the empty/not-found and
-        // locked screens render state.error as inline text instead.
-        if (state.event != null) {
+        // locked screens render state.error as inline text instead. A change made
+        // in the manage sheet shows its error in the sheet; keep the error in
+        // state until the sheet closes, then resume the snackbar if not dismissed.
+        if (showErrorAsSnackbar(err, manageOpen, state.event != null)) {
             snackbarHostState.showSnackbar(message = err, duration = SnackbarDuration.Short)
             viewModel.dismissError()
         }
@@ -1778,6 +1941,12 @@ fun EventDetailScreen(
                 val nowMs = rememberNextGameClock(startMs, endMs)
                 val gamePhase = nextGamePhaseOf(ev, nowMs)
                 val rosterOpen = gamePhase.rosterOpen()
+                // The sheet is rendered under `manageOpen && rosterOpen`, so when the clock closes the roster it is
+                // disposed without onDismiss. Clear the request here, or manageOpen stays true with no sheet to show
+                // the error inline while the page snackbar keeps standing down — the error is stranded unseen.
+                LaunchedEffect(rosterOpen) {
+                    if (shouldCloseManageSheet(manageOpen, rosterOpen)) manageOpen = false
+                }
                 val cancelled = gamePhase == NextGamePhase.Cancelled
                 val isOwnerless = ev.ownerId == null
                 // Owner, an event admin, or anyone signed in on an ownerless unlisted event — the web's rule. A
@@ -1787,7 +1956,6 @@ fun EventDetailScreen(
                 var recapVisible by remember { mutableStateOf(false) }
                 var leaveOpen by remember { mutableStateOf(false) }
                 var adding by remember { mutableStateOf(false) }
-                var manageOpen by remember { mutableStateOf(false) }
                 var removeConfirm by remember { mutableStateOf<Player?>(null) }
                 var claiming by remember { mutableStateOf(false) }
                 var playAgainBusy by remember { mutableStateOf(false) }
@@ -1848,6 +2016,22 @@ fun EventDetailScreen(
                             onAddPlace = onSettings,
                             showEditShortcut = canEdit,
                         )
+
+                        // Web parity: a signed-in participant is asked about a newcomer
+                        // right under the header. A post-add offer owns the shared deck
+                        // while it is up, so only the general queue renders here.
+                        if (ds.knowPreferred == null) {
+                            // Compose on the acknowledgement too: the finish state clears
+                            // knowNext, so a ?.let here would hide the "Done" payoff.
+                            KnowPlayerParticipantCard(
+                                next = ds.knowNext,
+                                busy = ds.knowBusy,
+                                doneAcknowledged = ds.knowDoneAcknowledged,
+                                onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
 
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             val recapFirst = showRecapFirst(rosterOpen, autoOpenPay, payHighlight)
@@ -1937,6 +2121,9 @@ fun EventDetailScreen(
                                         onSetPrice = onPayments,
                                     )
                                     if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
+                                        // Shares the score block's own gate: no needless reads for set-scored sports,
+                                        // and the loop stops when the screen leaves the foreground.
+                                        PollWhileResumed(intervalMs = LIVE_SCORE_POLL_MS) { viewModel.refreshLiveScore(eventId) }
                                         val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
                                         LiveScore(
                                             ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
@@ -1948,10 +2135,9 @@ fun EventDetailScreen(
                                     WhoCollects(
                                         eventId = eventId,
                                         enabled = effectiveUser != null && cost != null && gamePhase.rosterOpen(),
-                                        canManage = canEdit,
                                         recapVisible = recapVisible,
-                                        onChoose = onPayments,
                                         onAddDetails = { path -> context.openInCustomTab(paymentDetailsUrl(viewModel.serverUrl(), path)) },
+                                        viewModel = payerViewModel,
                                     )
                                 }
                             }
@@ -2146,9 +2332,29 @@ fun EventDetailScreen(
                             // A signed-out viewer gets the quiet "add just your name" entry above instead.
                             if (rosterOpen && ev.maxPlayers > 0 && signedIn) {
                                 if (adding) {
+                                    // The offer must not outlive this panel: on rotation it is
+                                    // disposed while the ViewModel keeps knowPreferred, which
+                                    // would hide both cards until the panel was reopened.
+                                    DisposeKnowPlayerOfferOnExit { viewModel.dismissKnowPlayerOffer(eventId) }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         AddPlayerHeroSection(eventId, ds, viewModel, currentNames, pendingAddSetter = { pendingAdd = it })
-                                        TextButton(onClick = { adding = false }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.cancel)) }
+                                        // Post-add deck: the player just added owns the shared deck,
+                                        // inline so the field stays usable for the next name.
+                                        if (ds.knowPreferred != null) {
+                                            // Finish keeps knowPreferred until the panel closes, so the
+                                            // acknowledgement must render with a null pair here as well.
+                                            KnowPlayerParticipantCard(
+                                                next = ds.knowNext,
+                                                busy = ds.knowBusy,
+                                                doneAcknowledged = ds.knowDoneAcknowledged,
+                                                onAnswer = { choice -> viewModel.answerKnowPlayer(eventId, choice) },
+                                                onDismissDone = { viewModel.dismissKnowPlayerDone() },
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { adding = false; viewModel.dismissKnowPlayerOffer(eventId) },
+                                            modifier = Modifier.align(Alignment.End),
+                                        ) { Text(stringResource(R.string.cancel)) }
                                     }
                                 } else {
                                     AddCapsule(spotsLeft = split.spotsLeft, onOpen = { adding = true })
@@ -2302,13 +2508,17 @@ fun EventDetailScreen(
                         resetUndo = state.resetUndo != null,
                         onResetOrder = {
                             viewModel.resetPlayerOrder(eventId) { ok ->
-                                if (!ok) scope.launch { snackbarHostState.showSnackbar(resources.getString(R.string.story_ng_manage_error), duration = SnackbarDuration.Short) }
+                                // The same seam as every other sheet mutation: a refused reset belongs in the sheet,
+                                // not in a snackbar the modal hides.
+                                if (!ok) viewModel.reportError(resources.getString(R.string.story_ng_manage_error))
                             }
                         },
                         onUndoReset = { viewModel.undoResetOrder(eventId) },
                         onMoveTo = { p, index -> viewModel.movePlayerTo(eventId, p.id, index) },
                         removedName = state.undoData?.name,
                         onUndoRemove = { viewModel.undoRemove(eventId) },
+                        error = state.error,
+                        onDismissError = { viewModel.dismissError() },
                         onDismiss = { manageOpen = false },
                     )
                 }
@@ -2911,7 +3121,7 @@ private fun ConnectivityManager.hasValidatedNetwork(): Boolean =
             IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.story_ng_manage_move_down, player.name), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
         }
         dragHandle?.invoke()
-        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
+        if (canRemove) IconButton(onClick = onRemove, modifier = Modifier.size(32.dp).testTag("player-remove-${player.id}")) { Icon(Icons.Default.Close, stringResource(R.string.remove), tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp)) }
     }
 }, colors=ListItemDefaults.colors(containerColor=Color.Transparent), modifier=Modifier.height(44.dp).alpha(if (dimmed) 0.4f else 1f)) }
 

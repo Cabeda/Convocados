@@ -78,15 +78,15 @@ describe("PublicGamesPage", () => {
     });
   });
 
-  it("shows spots left chip for available games", async () => {
+  it("shows the localized availability for open games", async () => {
     renderWithTheme(<PublicGamesPage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/3 spot\(s\) left/i)).toBeInTheDocument();
+      expect(screen.getByText("3 spots left")).toBeInTheDocument();
     });
   });
 
-  it("shows full chip for full games", async () => {
+  it("shows full availability for full games", async () => {
     renderWithTheme(<PublicGamesPage />);
 
     await waitFor(() => {

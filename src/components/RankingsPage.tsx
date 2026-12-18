@@ -375,9 +375,9 @@ export default function RankingsPage({ eventId }: { eventId: string }) {
               <Button variant="outlined" startIcon={<ArrowBackIcon />} href={`/events/${eventId}`} size="small">
                 {t("backToGame")}
               </Button>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: 1 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0, flex: { xs: "1 0 100%", sm: "1 1 16rem" } }}>
                 <EmojiEventsIcon color="primary" />
-                <Typography variant="h5" fontWeight={700}>
+                <Typography component="h1" variant="h5" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>
                   {title} — {t("ratings")}
                 </Typography>
               </Box>

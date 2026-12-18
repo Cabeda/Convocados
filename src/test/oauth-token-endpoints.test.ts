@@ -123,6 +123,18 @@ describe("Token Introspection (RFC 7662)", () => {
     expect(data.active).toBe(false);
   });
 
+  it("returns active:false for a revoked access token (#2324)", async () => {
+    await createToken({ accessToken: "at_revoked", refreshToken: "rt_revoked" });
+    await prisma.oauthAccessToken.update({
+      where: { token: "at_revoked" },
+      data: { revoked: new Date() },
+    });
+    const req = makeRequest("/api/auth/oauth2/introspect", { token: "at_revoked" });
+    const res = await introspectHandler(stubContext(req));
+    const data = await res.json();
+    expect(data.active).toBe(false);
+  });
+
   it("returns active:false for an unknown token", async () => {
     const req = makeRequest("/api/auth/oauth2/introspect", { token: "unknown_token" });
     const res = await introspectHandler(stubContext(req));

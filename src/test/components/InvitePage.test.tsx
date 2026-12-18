@@ -143,6 +143,27 @@ describe("InvitePage — frictionless guest acceptance", () => {
     }
   });
 
+  it("multiGroupJourney flag renders the invite story with real guests and spots and still accepts", async () => {
+    const data = lookup({
+      guests: ["Marta", "João"],
+      spotsLeft: 2,
+      game: { ...GAME, sport: "football-5v5", durationMinutes: 90, timezone: "UTC" },
+    });
+    const json = (body: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url) === "/api/feature-flags") return json({ flags: { multiGroupJourney: true } });
+      if (!init?.method || init.method === "GET") return json(data);
+      return json({ ok: true });
+    });
+    renderWithTheme(<InvitePage token="tok-1" />);
+    await waitFor(() => expect(screen.getByTestId("journey-invite")).toBeTruthy());
+    expect(screen.getByText("Marta")).toBeTruthy();
+    expect(screen.getByText("2 spots left")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
+  });
+
   it("registered invitee keeps the simple Accept/Decline pair", async () => {
     mockLookup(lookup({ claimable: false, claimPlayerId: null, isInvitee: true, authenticated: true, viewerName: "Luís Lopes" }));
     renderWithTheme(<InvitePage token="tok-1" />);

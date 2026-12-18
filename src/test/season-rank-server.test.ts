@@ -438,6 +438,19 @@ describe("Crew standing on the viewer's cards", () => {
     expect(standing!.crew).toEqual({ crewId: expect.any(String), name: "Red", place: 1, placeCount: 2, points: 4.5, pointsDelta: 3 });
   });
 
+  it("uses the Season's scaled window for the viewer's Crew points", async () => {
+    const { event, season } = await seed({}, { ruleVersion: "season-v3", expectedGames: 4 });
+    await putInCrews(season.id);
+    for (const day of [4, 5]) {
+      await prisma.gameHistory.create({ data: { eventId: event.id, ...history(day, ["A"], ["C"], 1, 0) } });
+      await mirrorGame(event.id, history(day, ["A"], ["C"], 1, 0));
+    }
+
+    const standing = await getViewerRankStanding(event.id, aVsC, "A");
+    // Red's round scores are 1.5 (g2), 3, 3, 3 → three full (9) + one half (0.75).
+    expect(standing!.crew).toMatchObject({ name: "Red", points: 9.75 });
+  });
+
   it("reports no payout while the game is not in the Season's games", async () => {
     const { event, season } = await seed();
     await putInCrews(season.id);

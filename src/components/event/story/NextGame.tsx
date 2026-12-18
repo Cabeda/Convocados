@@ -385,7 +385,7 @@ export function NextGame(p: NextGameProps) {
           beginWrite={beginWrite}
         />
       )}
-      {phase !== "signupsSoon" && (
+      {phase !== "signupsSoon" && !event.viewerBannedFromEvent && (
         <>
           <RsvpRow
             view={view} emphasis={!p.recapBlocking} busy={roster.busy} eventId={p.eventId} rowRef={rowRef}

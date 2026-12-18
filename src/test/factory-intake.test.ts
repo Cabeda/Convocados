@@ -87,6 +87,44 @@ it("reads live GitHub state before labeling and does not admit a failed write", 
     const held = run({ ...original, labels: [{ name: blocked }] });
     expect(held.output).toBe("");
     expect(held.calls).not.toContain("POST");
+    // Padded custom ready var: intake resolves it through readyLabel()
+    // (trim-then-default). An env-or-default revert would POST the padded
+    // name and re-queue an already custom-ready issue.
+    const padded = run(original, { FACTORY_READY_LABEL: " custom-ready " });
+    expect(padded.output).toBe("queued=true\n");
+    expect(padded.calls).toContain("labels[]=custom-ready");
+    expect(padded.calls).not.toContain("labels[]= custom-ready ");
+    const paddedHeld = run(
+      { ...original, labels: [{ name: "custom-ready" }] },
+      { FACTORY_READY_LABEL: " custom-ready " },
+    );
+    expect(paddedHeld.output).toBe("");
+    expect(paddedHeld.calls).not.toContain("POST");
+    // Whitespace-only: readyLabel() falls back to the default instead of
+    // resolving to "" (an empty labels[]= would queue nothing).
+    const whitespace = run(original, { FACTORY_READY_LABEL: "   " });
+    expect(whitespace.output).toBe("queued=true\n");
+    expect(whitespace.calls).toContain("labels[]=ready-for-agent");
+    const whitespaceHeld = run(
+      { ...original, labels: [{ name: ready }] },
+      { FACTORY_READY_LABEL: "   " },
+    );
+    expect(whitespaceHeld.output).toBe("");
+    expect(whitespaceHeld.calls).not.toContain("POST");
+    // Blocked label resolves through blockedLabel() too: a padded custom
+    // value must still hold, and whitespace-only must fall back to default.
+    const paddedBlockedHeld = run(
+      { ...original, labels: [{ name: "custom:blocked" }] },
+      { FACTORY_READY_LABEL: " custom-ready ", FACTORY_BLOCKED_LABEL: " custom:blocked " },
+    );
+    expect(paddedBlockedHeld.output).toBe("");
+    expect(paddedBlockedHeld.calls).not.toContain("POST");
+    const whitespaceBlockedHeld = run(
+      { ...original, labels: [{ name: blocked }] },
+      { FACTORY_BLOCKED_LABEL: "   " },
+    );
+    expect(whitespaceBlockedHeld.output).toBe("");
+    expect(whitespaceBlockedHeld.calls).not.toContain("POST");
     expect(run(original, { FACTORY_PAUSED: "true" }).calls).toBe("");
     const failed = run(original, { WRITE_EXIT: "1" });
     expect(failed.result.status).not.toBe(0);

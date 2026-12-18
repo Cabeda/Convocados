@@ -491,6 +491,28 @@ export interface ApiOperations {
       userId: string;
     };
   };
+  "GET /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+  };
+  "POST /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+    body: {
+      email?: string;
+      userId?: string;
+    };
+  };
+  "DELETE /api/events/{id}/access/bans": {
+    params: {
+      id: string;
+    };
+    body: {
+      userId: string;
+    };
+  };
   "POST /api/events/{id}/access/verify": {
     params: {
       id: string;
@@ -1261,6 +1283,14 @@ export interface ApiOperations {
     };
   };
   "GET /api/me/home": Record<string, never>;
+  "GET /api/me/lab-features": Record<string, never>;
+  "PUT /api/me/lab-features": {
+    body: {
+      name: "playerHome" | "multiGroupJourney";
+      enabled: boolean;
+    };
+  };
+  "GET /api/me/money": Record<string, never>;
   "POST /api/me/follows": {
     body: {
       eventId: string;
@@ -1336,6 +1366,7 @@ export interface ApiOperations {
       reminder1h: boolean;
       digestMode: boolean;
       digestTime: string;
+      digestTimezone: string | null;
       createdAt?: string;
       updatedAt?: string;
     };
@@ -1360,6 +1391,7 @@ export interface ApiOperations {
       reminder1h?: boolean;
       digestMode?: boolean;
       digestTime?: string;
+      digestTimezone?: string;
     };
     response: {
       id?: string;
@@ -1382,6 +1414,7 @@ export interface ApiOperations {
       reminder1h: boolean;
       digestMode: boolean;
       digestTime: string;
+      digestTimezone: string | null;
       createdAt?: string;
       updatedAt?: string;
     };
@@ -1572,6 +1605,13 @@ export interface ApiOperations {
   "DELETE /api/admin/users/{id}": {
     params: {
       id: string;
+    };
+  };
+  "GET /api/admin/feature-flags": Record<string, never>;
+  "PUT /api/admin/feature-flags": {
+    body: {
+      name: "playerHome" | "multiGroupJourney";
+      enabled: boolean;
     };
   };
   "GET /.well-known/oauth-protected-resource": Record<string, never>;

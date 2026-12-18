@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { getSession } from "../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
 import { claimPlayer } from "../../../../lib/claimPlayer.server";
+import { isBannedFromEvent } from "../../../../lib/eventAuthz.server";
 
 /** POST — claim an anonymous player: replace it with the authenticated user's identity */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -12,6 +13,9 @@ export const POST: APIRoute = async ({ params, request }) => {
   const session = await getSession(request);
   if (!session?.user) {
     return Response.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (await isBannedFromEvent(eventId, session.user.id)) {
+    return Response.json({ error: "This account is banned from this event.", code: "EVENT_BANNED" }, { status: 403 });
   }
 
   const body = await request.json();

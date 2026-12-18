@@ -97,6 +97,24 @@ describe("backfillUnifiedModel — historical GameHistory", () => {
     expect(await prisma.gameHistory.count({ where: { id: history.id } })).toBe(1);
   });
 
+  it("stamps a created Game with its history's creation time, not backfill time", async () => {
+    const event = await seedEvent();
+    const historyCreatedAt = new Date("2025-03-02T10:00:00.000Z");
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id, dateTime: DATE, status: "played", source: "historical",
+        teamOneName: "A", teamTwoName: "B", scoreOne: 6, scoreTwo: 3,
+        teamsSnapshot, createdAt: historyCreatedAt,
+      },
+    });
+
+    await backfillUnifiedModel({ eventId: event.id });
+
+    const game = await prisma.game.findFirstOrThrow({ where: { eventId: event.id } });
+    expect(game.createdAt.getTime()).toBe(historyCreatedAt.getTime());
+    expect(game.createdAt.getTime()).toBeLessThanOrEqual(history.createdAt.getTime());
+  });
+
   it("serialises two concurrent expands so one occurrence gets exactly one Game", async () => {
     const event = await seedEvent();
     await prisma.gameHistory.create({

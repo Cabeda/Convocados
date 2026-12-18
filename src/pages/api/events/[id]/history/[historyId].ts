@@ -16,7 +16,7 @@ import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
 import { createLogger } from "../../../../../lib/logger.server";
-import { isSettledGameParticipant } from "../../../../../lib/participants.server";
+import { isSettledGameParticipant, settledGameId, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
 import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
 import { getGameSettlement, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
@@ -26,7 +26,7 @@ import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.ser
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
 import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
-import { resolveMirrorGame, applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
 
@@ -139,11 +139,22 @@ export const GET: APIRoute = async ({ params, request }) => {
     // The replay deltas are derived from the same durable lineups the roster
     // read serves, so a purged/merged name cannot survive in eloUpdates.
     let eloUpdates = null;
+    // The occurrence's Game through the shared chooser: a kickoff edit
+    // re-times the Game away from its history's dateTime, so a dateTime
+    // lookup would serve the frozen snapshot for a drifted occurrence.
+    const sourceGameId = await settledGameId(event, gh);
     if (!hideCompetitive) {
       const historyRows = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } });
+      const gameIdByHistory = await settledGameIdsByOccurrence(
+        historyRows.map((h) => ({
+          key: h.id,
+          event,
+          latestHistory: { id: h.id, teamsSnapshot: h.teamsSnapshot, dateTime: h.dateTime, createdAt: h.createdAt },
+        })),
+      );
       const served = await servedTeamsSnapshots(
         eventId,
-        historyRows.map((h) => ({ key: h.id, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+        historyRows.map((h) => ({ key: h.id, gameId: gameIdByHistory.get(h.id) ?? null, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
       );
       eloUpdates = computeHistoryDeltas(
         historyRows.map((h) => ({ ...h, teamsSnapshot: served.get(h.id) ?? null })),
@@ -152,11 +163,12 @@ export const GET: APIRoute = async ({ params, request }) => {
     }
     // Resolve the source Game (same occurrence) so payments read from the
     // durable GamePayment rows instead of the stale legacy snapshot.
-    const sourceGame = await prisma.game.findFirst({
-      where: { eventId, dateTime: gh.dateTime },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, status: true },
-    });
+    const sourceGame = sourceGameId
+      ? await prisma.game.findFirst({
+          where: { id: sourceGameId, eventId },
+          select: { id: true, status: true },
+        })
+      : null;
     const paymentConfig = sourceGame?.status === "played" && canReadFinances
       ? await getGameSettlement(eventId, sourceGame.id)
       : null;
@@ -297,9 +309,14 @@ async function servedPatchSnapshots(
   mirrorGameId: string | null | undefined,
   canReadFinances: boolean,
 ): Promise<{ teamsSnapshot: string | null; paymentsSnapshot: string | null }> {
+  // An explicit null mirror/chooser result is a resolved no-Game: only an
+  // absent argument may fall back to the dateTime pairing, or the PATCH
+  // response would resurrect a Game the chooser excluded.
   const sourceGame = mirrorGameId
     ? await prisma.game.findFirst({ where: { id: mirrorGameId, eventId }, select: { id: true, status: true } })
-    : await prisma.game.findFirst({ where: { eventId, dateTime: occurrence.dateTime }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } });
+    : mirrorGameId === undefined
+      ? await prisma.game.findFirst({ where: { eventId, dateTime: occurrence.dateTime }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } })
+      : null;
   const paymentConfig = sourceGame?.status === "played" && canReadFinances
     ? await getGameSettlement(eventId, sourceGame.id)
     : null;
@@ -432,10 +449,20 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
   if (!body || typeof body !== "object") return Response.json({ error: "Invalid JSON body." }, { status: 400 });
 
-  // Dual-write target: the occurrence Game (ADR 0016). Resolved once so the
-  // isFriendly early-return and the main score/status/teams path below both
-  // mirror onto the same row.
-  const mirrorGame = await resolveMirrorGame(params.id ?? "", params.historyId ?? "", entry.dateTime);
+  // Dual-write target: the occurrence Game (ADR 0016), resolved through the
+  // same chooser that granted the seat above — permission is not target row.
+  // A latest-created-at-dateTime mirror would write this occurrence's score,
+  // teams and payments onto a successor Game re-timed onto the same time.
+  // Resolved once so the isFriendly early-return, the cost edit and the main
+  // score/status/teams path below all mirror onto the same row, and the
+  // response projection serves that row (explicit null = resolved no-Game).
+  const chooserGameId = lazyGame ? lazyGame.id : await settledGameId(event, entry);
+  const mirrorGame = chooserGameId
+    ? await prisma.game.findUnique({
+        where: { id: chooserGameId, eventId: params.id ?? "" },
+        select: { id: true, eventId: true, dateTime: true, paymentMode: true },
+      })
+    : null;
 
   // The finance gate GET applies, short-circuited for the owner/admin the
   // mutation seam already resolved (they always pass it).
@@ -443,7 +470,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     servedPatchSnapshots(
       params.id!,
       row,
-      mirrorGame?.id,
+      chooserGameId,
       isOwner || isAdmin || await canReadEventFinances(request, event, session.user.id),
     );
 
@@ -515,8 +542,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const costCurrency = String(body.costCurrency ?? "EUR").trim().slice(0, 10) || "EUR";
     await ensureEntry();
 
-    // Try to find the corresponding Game for this history entry
-    const game = await prisma.game.findUnique({ where: { id: params.historyId } });
+    // The occurrence Game is the chooser-resolved mirror above, never a
+    // by-historyId guess at a same-time successor.
+    const game = mirrorGame;
 
     // Determine old share amount from existing payments
     const eventCost = await prisma.eventCost.findUnique({

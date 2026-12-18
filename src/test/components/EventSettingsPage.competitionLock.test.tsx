@@ -51,6 +51,7 @@ function routeFetch() {
     }
     if (path.includes("/priority")) return Response.json({ settings: null, enrollments: [], eligible: [], ineligible: [], maxSlots: 0 });
     if (path.includes("/access/invites")) return Response.json([]);
+    if (path.includes("/access/bans")) return Response.json([]);
     if (path.includes("/admins")) return Response.json([]);
     if (path.includes("/access")) return Response.json({ hasPassword: false });
     return Response.json(event);

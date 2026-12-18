@@ -58,7 +58,13 @@ function minDateTime() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export default function CreateEventForm({ bare, quick = false }: { bare?: boolean; quick?: boolean }) {
+export interface CreateEventPrefill {
+  sport?: string;
+  maxPlayers?: number;
+  location?: string;
+}
+
+export default function CreateEventForm({ bare, quick = false, prefill }: { bare?: boolean; quick?: boolean; prefill?: CreateEventPrefill }) {
   const t = useT();
   const locale = detectLocale();
   const [title, setTitle] = useState(() => getRandomTitle(locale as TitleLocale));
@@ -67,15 +73,16 @@ export default function CreateEventForm({ bare, quick = false }: { bare?: boolea
   const [customInterval, setCustomInterval] = useState(1);
   const [customByDays, setCustomByDays] = useState<string[]>([]);
   const [customDialogOpen, setCustomDialogOpen] = useState(false);
-  const [sport, setSport] = useState("football-5v5");
-  const [maxPlayers, setMaxPlayers] = useState("10");
+  const prefillSport = prefill?.sport && SPORT_PRESETS.some((preset) => preset.id === prefill.sport) ? prefill.sport : "football-5v5";
+  const [sport, setSport] = useState(prefillSport);
+  const [maxPlayers, setMaxPlayers] = useState(String(prefill?.maxPlayers ?? 10));
   // #1166 quick-add cost: optional total, sent to the cost endpoint right
   // after creation (the creator is the owner, so this is allowed).
   const [costTotal, setCostTotal] = useState("");
   const [costCurrency, setCostCurrency] = useState("EUR");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [location, setLocation] = useState("");
+  const [location, setLocation] = useState(prefill?.location ?? "");
   // #1445: the city is guessed from the location so discovery by city needs no
   // new field to fill in; typing in the field overrides the guess for good.
   const [city, setCity] = useState("");

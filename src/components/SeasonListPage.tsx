@@ -7,8 +7,11 @@ import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { ThemeModeProvider } from "./ThemeModeProvider";
 import { ResponsiveLayout } from "./ResponsiveLayout";
-import { useT } from "~/lib/useT";
+import { useLocale } from "~/lib/useT";
+import type { Locale, TFunction } from "~/lib/i18n";
 import { ApiError, apiErrorMessage, apiRequest } from "~/lib/api/client";
+import { SEASON_RANKINGS_REQUIRED_CODE } from "~/lib/seasonCadence";
+import { formatDateInTz } from "~/lib/timezones";
 
 interface SeasonSummary {
   id: string;
@@ -21,12 +24,34 @@ interface SeasonSummary {
 
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 
+/**
+ * A Season window is a UTC calendar day (ADR 0059), the same day the detail
+ * page shows through `value.slice(0, 10)` and Android prints. Formatting it in
+ * the browser's zone moved both boundaries a day earlier west of UTC, so pin
+ * UTC and use the app locale instead of the browser's.
+ */
+function formatSeasonDay(iso: string, locale: Locale): string {
+  return formatDateInTz(new Date(iso), locale, "UTC", { dateStyle: "medium" });
+}
+
+/** The rankings refusal has a stable code; the visible copy is ours, not the API's. */
+function writeErrorMessage(reason: unknown, t: TFunction): string {
+  if (reason instanceof ApiError) {
+    const payload = reason.payload;
+    if (payload && typeof payload === "object" && "code" in payload
+      && (payload as { code?: unknown }).code === SEASON_RANKINGS_REQUIRED_CODE) {
+      return t("seasonRequiresRankings");
+    }
+  }
+  return apiErrorMessage(reason, t("somethingWentWrong"));
+}
+
 /** "manual" is the UI's word for no cadence (the API's `null`). */
 const CADENCE_CHOICES = ["manual", "quarterly", "yearly", "portuguese-league"] as const;
 type CadenceChoice = (typeof CADENCE_CHOICES)[number];
 
 export default function SeasonListPage({ eventId }: { eventId: string }) {
-  const t = useT();
+  const { locale, t } = useLocale();
   const [seasons, setSeasons] = useState<SeasonSummary[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [cadence, setCadence] = useState<CadenceChoice>("manual");
@@ -34,6 +59,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [cadenceError, setCadenceError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [opensAt, setOpensAt] = useState("");
@@ -94,7 +120,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setLoading(true);
       loadSeasons();
     } catch (requestError) {
-      setFormError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      setFormError(writeErrorMessage(requestError, t));
     } finally {
       setCreating(false);
     }
@@ -102,7 +128,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
 
   const chooseCadence = async (choice: CadenceChoice) => {
     setSavingCadence(true);
-    setError(null);
+    setCadenceError(null);
     try {
       await apiRequest("PUT /api/events/{id}/season-cadence", {
         params: { id: eventId },
@@ -112,7 +138,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
       setShowForm(false);
       loadSeasons();
     } catch (requestError) {
-      setError(apiErrorMessage(requestError, t("somethingWentWrong")));
+      // A refused pick is not a failed read: keep the card, the form and the
+      // Season lists on screen, and leave the toggle at the server's cadence.
+      setCadenceError(writeErrorMessage(requestError, t));
     } finally {
       setSavingCadence(false);
     }
@@ -158,7 +186,7 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
             <Chip size="small" label={statusLabel(season.status)} />
             <Typography variant="body2" color="text.secondary">
               {[season.registrationOpensAt
-                ? `${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationOpensAt))} – ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(season.registrationClosesAt))}`
+                ? `${formatSeasonDay(season.registrationOpensAt, locale)} – ${formatSeasonDay(season.registrationClosesAt, locale)}`
                 : null,
                 t("seasonMemberCount", { n: season.memberCount })].filter(Boolean).join(" · ")}
             </Typography>
@@ -200,6 +228,9 @@ export default function SeasonListPage({ eventId }: { eventId: string }) {
                           <ToggleButton key={choice} value={choice}>{cadenceLabel(choice)}</ToggleButton>
                         ))}
                       </ToggleButtonGroup>
+                      {cadenceError && (
+                        <Alert severity="error" onClose={() => setCadenceError(null)}>{cadenceError}</Alert>
+                      )}
                       <Typography variant="body2" color="text.secondary">{cadenceHint(cadence)}</Typography>
                     </Stack>
                   </CardContent>

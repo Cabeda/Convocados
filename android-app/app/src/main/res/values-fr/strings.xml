@@ -344,7 +344,7 @@
     <string name="purge_player">Supprimer le joueur</string>
     <string name="purge_player_confirm">Supprimer %1$s du classement ? Son historique sera supprimé.</string>
     <string name="mvp_awards">MVP</string>
-    <string name="elo_explainer">Les classements sont calculés à partir des résultats via ELO. Les nouveaux joueurs commencent sans classement jusqu\'à ce qu\'il soit attribué ou calculé.</string>
+    <string name="elo_explainer">Ton classement est la projection visible d\'une estimation cachée OpenSkill qui tient compte de l\'incertitude. Les joueurs nouveaux ou peu connus évoluent plus vite pendant que le système les découvre, puis se stabilisent à mesure qu\'il gagne en certitude. Battre des adversaires plus forts le fait monter davantage ; perdre contre plus faibles le fait davantage baisser.</string>
 
     <string name="event_settings">Paramètres de l\'événement</string>
     <string name="location">Lieu</string>
@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Un interrupteur active les classements, les équipes équilibrées, le Classement de la Saison et l\'impact du MVP.</string>
     <string name="competitive_settings_locked">Les réglages compétitifs sont verrouillés tant qu\'une Saison est active.</string>
     <string name="advanced_settings">Avancé</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Confirmer les habitués automatiquement</string>
+    <string name="auto_confirm_tooltip">Ceux qui ont joué les derniers matchs d\'affilée sont confirmés pour le suivant. Une absence remet la série à zéro.</string>
+    <string name="auto_confirm_threshold">Matchs d\'affilée</string>
+    <string name="digest_mode">Recevoir un résumé quotidien des matchs que j\'organise, au lieu des alertes en temps réel</string>
+    <string name="digest_mode_hint">S\'applique uniquement aux matchs que vous organisez. Les alertes d\'activité des joueurs de ces matchs attendent le résumé ; les rappels de coup d\'envoi et les demandes de score d\'après-match sont mis en pause. Complet ou place libre arrivent toujours aussitôt.</string>
+    <string name="digest_time">Heure du résumé</string>
     <string name="mvp_voting">Vote MVP</string>
     <string name="mvp_elo">ELO du MVP</string>
     <string name="elo_ratings">Classements ELO</string>
@@ -572,6 +579,17 @@
     <string name="registration_opens_at">Inscriptions ouvrent</string>
     <string name="registration_closes_at">Inscriptions ferment</string>
     <string name="past_seasons">Saisons passées</string>
+    <string name="season_cadence_title">Calendrier des saisons</string>
+    <string name="season_cadence_description">Choisissez comment l\'année est découpée. Les saisons sont créées pour vous, à la suite, sans trou.</string>
+    <string name="season_cadence_manual">Manuel</string>
+    <string name="season_cadence_quarterly">Chaque trimestre</string>
+    <string name="season_cadence_yearly">Chaque année</string>
+    <string name="season_cadence_league">Ligue portugaise</string>
+    <string name="season_cadence_manual_hint">Créez chaque saison vous-même, avec vos propres dates.</string>
+    <string name="season_cadence_quarterly_hint">Janv–Mars, Avr–Juin, Juil–Sept, Oct–Déc.</string>
+    <string name="season_cadence_yearly_hint">Une saison par année civile.</string>
+    <string name="season_cadence_league_hint">D\'août à mai, comme la ligue portugaise. Juin et juillet servent à préparer les équipes.</string>
+    <string name="event_locked">Cet événement est protégé par mot de passe.</string>
     <string name="season_status_registration">Inscription</string>
     <string name="season_status_active">Active</string>
     <string name="season_status_review">En cours d\'examen</string>
@@ -651,6 +669,16 @@
     <string name="season_standings">Classement de la saison</string>
     <string name="season_standings_players">Joueurs</string>
     <string name="season_standings_crews">Équipes</string>
+    <string name="crew_score_full">Complet</string>
+    <string name="crew_score_half">Moitié</string>
+    <string name="crew_score_not_counted">Non compté</string>
+    <string name="crew_rounds_value">%1$s Tours</string>
+    <string name="crew_rounds_title">Matchs comptabilisés / matchs représentés</string>
+    <string name="crew_rounds_title_v2">Les six meilleurs comptent entièrement, les deux suivants à moitié</string>
+    <string name="crew_rounds_title_v3">Les meilleurs matchs comptent entièrement, les autres à moitié</string>
+    <string name="crew_balance_summary">Le plus fort %1$d · le plus faible %2$d · %3$d d\'écart</string>
+    <string name="crew_recommendation_kept">%1$d conservés de la saison passée</string>
+    <string name="games_together">%1$d matchs ensemble</string>
     <string name="post_game_rank_place">Place %1$d</string>
     <string name="post_game_rank_place_move">Place %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
@@ -823,6 +851,8 @@
     <string name="story_collect_next_game">Prochain match : %1$s</string>
     <string name="story_collect_choose">Choisir qui</string>
     <string name="story_collect_change">Changer</string>
+    <string name="story_collect_choose_title">Choisir qui encaisse</string>
+    <string name="story_collect_choose_label">Qui encaisse ?</string>
     <string name="story_collect_needs_details">Dis comment te payer — sinon le rappel n\'a pas de lien</string>
     <string name="story_collect_no_details">%1$s n\'a pas encore dit comment payer</string>
     <string name="story_collect_done_claim">Tu encaisses pour le prochain match</string>

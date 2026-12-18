@@ -71,7 +71,7 @@ Granting a bypass on a ruleset containing checks would also bypass those checks.
 Test a deliberately refused PR and a successful PR before enabling automatic merges.
 The factory configuration and workflow changes themselves require owner review.
 
-The runtime opens PRs as the App. Once the cutover succeeds, remove `FACTORY_PAT`.
+The runtime opens PRs as the App. Keep the `FACTORY_PAT` secret (repository administration read) for the owner-dispatched `factory: setup check`: its rules API read requires Administration, which the App intentionally lacks.
 GitHub mobile mention notifications deliver decision requests to the configured owner.
 Enable them in GitHub and on the phone, then verify delivery with a test incident.
 

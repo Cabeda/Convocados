@@ -21,6 +21,7 @@ export interface GameSummary {
   archivedAt?: string | null;
   isRecurring?: boolean;
   recurrenceRule?: string | null;
+  currentGameStatus?: string | null;
 }
 
 export function GameCard({ game, dimPast = false }: { game: GameSummary; dimPast?: boolean }) {

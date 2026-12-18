@@ -2,6 +2,7 @@ package dev.convocados.wear.data.repository
 
 import android.util.Log
 import dev.convocados.wear.data.api.AddPlayerRequest
+import dev.convocados.wear.data.api.TeamBalance
 import dev.convocados.wear.data.api.TeamPlayer
 import dev.convocados.wear.data.api.TeamsResponse
 import dev.convocados.wear.data.api.UpdateTeamsRequest
@@ -112,6 +113,21 @@ class WearTeamRepository @Inject constructor(
         Result.success(response)
     } catch (e: Exception) {
         Log.w("WearTeamRepo", "Failed to refresh teams for $eventId", e)
+        Result.failure(e)
+    }
+
+    /**
+     * The balance line is computed and gated on the server as part of the event
+     * payload (ratings tracked, two teams drawn, competitive data visible to
+     * this viewer). It stays hidden when absent, malformed, or unreachable —
+     * an offline watch never shows a stale or impossible percent.
+     */
+    suspend fun fetchTeamBalance(eventId: String): Result<TeamBalance?> = try {
+        val balance = client.getEventBalance(eventId).teamBalance
+        Result.success(balance?.takeIf { it.percent.size == 2 })
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        Log.w("WearTeamRepo", "Failed to fetch balance for $eventId", e)
         Result.failure(e)
     }
 

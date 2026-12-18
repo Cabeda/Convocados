@@ -25,6 +25,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 import androidx.wear.input.RemoteInputIntentHelper
 import dev.convocados.wear.BuildConfig
 import dev.convocados.wear.ui.roundListInset
+import dev.convocados.wear.ui.AppVersionLabel
 import dev.convocados.wear.ui.WearListChip
 import dev.convocados.wear.ui.squareHorizontalPadding
 import dev.convocados.wear.ui.roundListContentPadding
@@ -37,6 +38,9 @@ fun AuthScreen(
     onAuthenticated: () -> Unit,
     onQuickGame: () -> Unit = {},
     viewModel: AuthViewModel = hiltViewModel(),
+    // Golden fixtures opt out so their images stay free of the timestamp-derived
+    // versionCode; the production default always shows the build.
+    showVersion: Boolean = true,
 ) {
     val isAuthenticated by viewModel.isAuthenticated.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
@@ -264,6 +268,12 @@ fun AuthScreen(
                 // Dev-only: backend selector
                 if (BuildConfig.DEBUG) {
                     item { BackendSelector(viewModel) }
+                }
+
+                // Build identity on the screen a broken sign-in strands you on.
+                // Outside the debug-only selector so it ships in release.
+                if (showVersion) {
+                    item { AppVersionLabel() }
                 }
             }
     

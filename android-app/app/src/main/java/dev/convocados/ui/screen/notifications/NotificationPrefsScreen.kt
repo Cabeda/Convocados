@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.convocados.R
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.NotificationPrefs
+import dev.convocados.data.api.OrganizerAutomation
 import dev.convocados.data.datastore.SettingsStore
 import dev.convocados.data.push.DevicePushState
 import dev.convocados.data.push.classifyDevicePushState
@@ -111,6 +113,21 @@ class NotificationPrefsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * ADR 0018: the summary time is its own PUT (a string, not a boolean toggle),
+     * so it never clobbers digestMode and vice versa. An invalid entry is dropped
+     * before the route can 400 it.
+     */
+    fun saveDigestTime(value: String) {
+        val normalized = OrganizerAutomation.normalizeDigestTime(value) ?: return
+        val current = _prefs.value ?: return
+        _prefs.value = current.copy(digestTime = normalized)
+        viewModelScope.launch {
+            runCatching { api.updateDigestTime(normalized) }
+                .onFailure { _prefs.value = current }
+        }
+    }
+
     private fun updatePref(p: NotificationPrefs, key: String, v: Boolean): NotificationPrefs = when (key) {
         "emailEnabled" -> p.copy(emailEnabled = v)
         "pushEnabled" -> p.copy(pushEnabled = v)
@@ -124,6 +141,7 @@ class NotificationPrefsViewModel @Inject constructor(
         "weeklySummaryEmail" -> p.copy(weeklySummaryEmail = v)
         "paymentReminderEmail" -> p.copy(paymentReminderEmail = v)
         "paymentReminderPush" -> p.copy(paymentReminderPush = v)
+        "digestMode" -> p.copy(digestMode = v)
         "reminder24h" -> p.copy(reminder24h = v)
         "reminder2h" -> p.copy(reminder2h = v)
         "reminder1h" -> p.copy(reminder1h = v)
@@ -137,6 +155,7 @@ class NotificationPrefsViewModel @Inject constructor(
         "playerActivityPush" -> p.playerActivityPush; "eventDetailsPush" -> p.eventDetailsPush
         "postGamePush" -> p.postGamePush; "weeklySummaryEmail" -> p.weeklySummaryEmail
         "paymentReminderEmail" -> p.paymentReminderEmail; "paymentReminderPush" -> p.paymentReminderPush
+        "digestMode" -> p.digestMode
         "reminder24h" -> p.reminder24h; "reminder2h" -> p.reminder2h
         "reminder1h" -> p.reminder1h; else -> false
     }
@@ -237,11 +256,76 @@ fun NotificationPrefsScreen(
                     }
                 }
             }
+
+            // ADR 0018 — after reminder timing, like the web: one daily summary
+            // instead of live pushes for games the organizer runs.
+            OrganizerDigestSection(
+                digestMode = p.digestMode,
+                digestTime = p.digestTime,
+                pushEnabled = p.pushEnabled,
+                onToggle = { viewModel.toggle("digestMode", it) },
+                onSaveTime = { viewModel.saveDigestTime(it) },
+            )
             Spacer(Modifier.height(40.dp))
         }
     }
 }
 
+/**
+ * Organizer digest (ADR 0018), stateless so the disabled-while-push-off and
+ * HH:MM validation paths can be regressed without a Hilt container.
+ */
+@Composable
+internal fun OrganizerDigestSection(
+    digestMode: Boolean,
+    digestTime: String,
+    pushEnabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSaveTime: (String) -> Unit,
+) {
+    var draft by remember(digestTime) { mutableStateOf(digestTime) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("organizer-digest"),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.digest_mode), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(R.string.digest_mode_hint),
+                    color = MaterialTheme.colorScheme.outline,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (digestMode) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            label = { Text(stringResource(R.string.digest_time)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("digest-time-field"),
+                        )
+                        Button(
+                            onClick = { onSaveTime(draft) },
+                            enabled = OrganizerAutomation.isValidDigestTime(draft),
+                            modifier = Modifier.testTag("digest-time-save"),
+                        ) { Text(stringResource(R.string.save)) }
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = digestMode,
+                onCheckedChange = onToggle,
+                enabled = pushEnabled,
+                modifier = Modifier.testTag("digest-mode-switch"),
+                colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primaryContainer),
+            )
+        }
+    }
+}
 
 /**
  * Device-level push state for this install — Android counterpart of the web

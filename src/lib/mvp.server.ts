@@ -1,7 +1,7 @@
 import { prisma } from "./db.server";
 import { MVP_VOTING_WINDOW_DAYS } from "./mvp.constants";
-import { namesFromTeamsSnapshot } from "./snapshotParticipants";
 import { settledGameEligibleVotersByOccurrence, settledGamePlayersByOccurrence } from "./participants.server";
+import { buildBallotParticipants, resolveBallotName } from "./snapshotParticipants";
 
 export interface MvpSummary {
   mvp: { playerId: string; playerName: string; voteCount: number }[] | null;
@@ -17,7 +17,7 @@ export interface MvpSummaryEntry {
   dateTime: Date | string;
   createdAt: Date | string;
   status: string;
-  teamsSnapshot: string | null;
+  teamsSnapshot?: string | null;
 }
 
 interface MvpSummaryEvent {
@@ -65,22 +65,26 @@ export async function buildMvpSummaries(
   }
 
   const namesByEntry = new Map<string, string[]>();
-  const allNames = new Set<string>();
   for (const e of entries) {
-    // Durable Game roster when the caller resolved it (mrcokrf9), snapshot residue otherwise.
-    const names = playerNamesByEntry?.get(e.id) ?? namesFromTeamsSnapshot(e.teamsSnapshot);
-    namesByEntry.set(e.id, names);
-    for (const n of names) allNames.add(n);
+    // The caller resolves who played from the Game lineup (mrcokrf9).
+    namesByEntry.set(e.id, playerNamesByEntry?.get(e.id) ?? []);
   }
-  const nameList = [...allNames];
 
-  const players = nameList.length
-    ? await prisma.player.findMany({
-        where: { eventId: event.id, name: { in: nameList } },
-        select: { id: true, name: true },
-      })
-    : [];
-  const playerByName = new Map(players.map((p) => [p.name.toLowerCase(), p]));
+  // Ballot resolution runs over the event's rows in memory: an exact-name
+  // fetch cannot see a case-renamed row, and a fetched subset makes a
+  // case-variant namesake look uniquely matched. Scoping (exact first,
+  // normalized only when the ballot itself is unambiguous) lives in
+  // `resolveBallotName`/`buildBallotParticipants`, shared with GET …/mvp.
+  const [players, eventPlayers] = await Promise.all([
+    prisma.player.findMany({
+      where: { eventId: event.id },
+      select: { id: true, name: true, userId: true },
+    }),
+    prisma.eventPlayer.findMany({
+      where: { eventId: event.id },
+      select: { id: true, name: true, userId: true },
+    }),
+  ]);
 
   // Same eligible-voter seam as the post-game banner and GET …/mvp.
   const voterCountByEntry = await settledGameEligibleVotersByOccurrence(
@@ -92,7 +96,9 @@ export async function buildMvpSummaries(
         currentGameId: event.currentGameId ?? null,
       },
       latestHistory: {
-        teamsSnapshot: e.teamsSnapshot,
+        id: e.id,
+        teamsSnapshot: e.teamsSnapshot ?? null,
+        lineupNames: playerNamesByEntry?.get(e.id) ?? [],
         dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
       },
     })),
@@ -120,7 +126,9 @@ export async function buildMvpSummaries(
             currentGameId: event.currentGameId ?? null,
           },
           latestHistory: {
-            teamsSnapshot: e.teamsSnapshot,
+            id: e.id,
+            teamsSnapshot: e.teamsSnapshot ?? null,
+            lineupNames: playerNamesByEntry?.get(e.id) ?? [],
             dateTime: e.dateTime instanceof Date ? e.dateTime : new Date(e.dateTime),
           },
         })),
@@ -140,35 +148,10 @@ export async function buildMvpSummaries(
     const isVotingOpen =
       gameEnded && isLatestGame && withinWindow && e.status === "played" && (event.mvpEnabled ?? true);
 
-    let mvp: MvpSummary["mvp"] = null;
-    if (votes.length > 0) {
-      const tally = new Map<string, { playerId: string; playerName: string; count: number }>();
-      for (const v of votes) {
-        const existing = tally.get(v.votedForPlayerId);
-        if (existing) existing.count++;
-        else tally.set(v.votedForPlayerId, { playerId: v.votedForPlayerId, playerName: v.votedForName, count: 1 });
-      }
-      const maxVotes = Math.max(...[...tally.values()].map((t) => t.count));
-      mvp = [...tally.values()]
-        .filter((t) => t.count === maxVotes)
-        .map((t) => ({ playerId: t.playerId, playerName: t.playerName, voteCount: t.count }));
-    }
-
     const names = namesByEntry.get(e.id) ?? [];
-    const tallyByName = new Map<string, number>();
-    for (const v of votes) {
-      tallyByName.set(v.votedForPlayerId, (tallyByName.get(v.votedForPlayerId) ?? 0) + 1);
-    }
-    const seen = new Set<string>();
-    const participants: MvpSummary["participants"] = [];
-    for (const n of names) {
-      const key = n.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const match = playerByName.get(key);
-      const id = match ? match.id : `name:${n}`;
-      participants.push({ id, name: match?.name ?? n, voteCount: tallyByName.get(id) ?? 0 });
-    }
+    // Participants and the winner come from one tally (stored forms —
+    // Player id, EventPlayer id, name: — all land on their participant).
+    const { participants, mvp } = buildBallotParticipants(names, players, eventPlayers, votes);
     // Eligible voters come from the shared seam, not a second name match.
     const eligibleVoters = voterCountByEntry.get(e.id) ?? 0;
 
@@ -177,14 +160,20 @@ export async function buildMvpSummaries(
     if (viewerPlayer) {
       let voterIds = sessionPlayerIds;
       if (voterIds.length === 0) {
-        const player = playerByName.get(viewerPlayer.name.toLowerCase());
-        if (player) voterIds = [player.id];
+        // Ballot-scoped: SAM must not inherit Sam's Player votes when only
+        // Sam has a legacy Player row. A resolved row counts only when it
+        // is linked to this viewer — an unlinked same-named legacy row is
+        // never the stored voter id.
+        const player = resolveBallotName(names, viewerPlayer.name, players, eventPlayers, true);
+        if (player?.userId === sessionUserId) voterIds = [player.id];
       }
-      if (voterIds.length > 0) {
-        hasVoted = votes.some((v) => voterIds.includes(v.voterPlayerId));
-      } else {
-        hasVoted = votes.some((v) => v.voterPlayerId === `name:${viewerPlayer.name}`);
-      }
+      // The vote endpoint stores a voter with no linked Player row under
+      // `name:{settled name}`; check that key alongside any linked ids so
+      // an unlinked same-named row cannot shadow a vote just cast (the
+      // banner reads the same key).
+      hasVoted = votes.some(
+        (v) => voterIds.includes(v.voterPlayerId) || v.voterPlayerId === `name:${viewerPlayer.name}`,
+      );
     }
 
     result.set(e.id, {

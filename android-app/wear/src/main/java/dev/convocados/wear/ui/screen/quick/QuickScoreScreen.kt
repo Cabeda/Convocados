@@ -128,6 +128,13 @@ internal fun QuickScoreContent(
     val totalDurationMs = state.durationMinutes.toLong() * 60_000L
     val elapsedMs = now.toEpochMilli() - kickoffMs
     val progress = (elapsedMs.toFloat() / totalDurationMs).coerceIn(0f, 1f)
+    val structured = isQuickStructuredSport(state.sport)
+    val clockText = if (elapsedMs >= 0) {
+        val seconds = elapsedMs / 1000
+        "%d:%02d".format(seconds / 60, seconds % 60)
+    } else {
+        null
+    }
 
     // ADR 0027: alarm tick marks at every interval, next one emphasised.
     val alarmFractions = if (state.alarmIntervalMinutes > 0) {
@@ -166,11 +173,12 @@ internal fun QuickScoreContent(
                         ) { _, dy -> dragY += dy }
                     },
             ) {
-                if (isQuickStructuredSport(state.sport)) {
+                if (structured) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         QuickSetScoreEditor(
                             modifier = Modifier.fillMaxSize(),
                             state = state,
+                            clockText = clockText,
                             onIncrementOne = onIncrementOne,
                             onDecrementOne = onDecrementOne,
                             onIncrementTwo = onIncrementTwo,
@@ -216,20 +224,21 @@ internal fun QuickScoreContent(
                         )
                     }
                 }
-                if (elapsedMs >= 0) {
+                if (clockText != null) {
                     GameEdgeProgress(
                         progress = progress,
                         alarmFractions = alarmFractions,
                         nextAlarmFraction = nextAlarmFraction,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    val s = elapsedMs / 1000
-                    GameClock(
-                        text = "%d:%02d".format(s / 60, s % 60),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 4.dp),
-                    )
+                    if (!structured) {
+                        GameClock(
+                            text = clockText,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 4.dp),
+                        )
+                    }
                 }
                 // Swipe hint (no numeric countdown — ADR 0027). Clears the
                 // 12-o'clock progress marker on round screens; pill background
@@ -240,7 +249,7 @@ internal fun QuickScoreContent(
                 Text(
                     text = stringResource(R.string.quick_swipe_hint),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -260,6 +269,7 @@ internal fun QuickScoreContent(
 @Composable
 private fun QuickSetScoreEditor(
     state: QuickScoreUiState,
+    clockText: String?,
     onIncrementOne: () -> Unit,
     onDecrementOne: () -> Unit,
     onIncrementTwo: () -> Unit,
@@ -347,7 +357,7 @@ private fun QuickSetScoreEditor(
                 start = 4.dp,
                 end = 4.dp,
                 top = 30.dp + 14.dp * LocalDensity.current.fontScale,
-                bottom = 28.dp,
+                bottom = 4.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -421,9 +431,7 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
-                // Compact keeps the button row below the tiles, and the
-                // editor's bottom padding already reserves the clock band:
-                // don't pay the reserve twice.
+                // The action row and clock measure below the tiles.
                 bottomPadding = if (compact) 12.dp else 10.dp,
             )
             TeamScoreButton(
@@ -441,9 +449,6 @@ private fun QuickSetScoreEditor(
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 nameStyle = tennisNameStyle(),
-                // Compact keeps the button row below the tiles, and the
-                // editor's bottom padding already reserves the clock band:
-                // don't pay the reserve twice.
                 bottomPadding = if (compact) 12.dp else 10.dp,
             )
         }
@@ -475,6 +480,9 @@ private fun QuickSetScoreEditor(
                     short = stringResource(if (isTiebreak) R.string.games else R.string.tiebreak_short),
                 )
             }
+        }
+        if (clockText != null) {
+            GameClock(text = clockText, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

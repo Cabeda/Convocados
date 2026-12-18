@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -50,6 +51,8 @@ class ManageLineupUiTest {
         onMoveTo: (Player, Int) -> Unit = { _, _ -> },
         removedName: String? = null,
         onUndoRemove: () -> Unit = {},
+        error: String? = null,
+        onDismissError: () -> Unit = {},
     ) = composeRule.setContent {
         ConvocadosTheme(themeMode = ThemeMode.Light) {
             Surface {
@@ -58,6 +61,7 @@ class ManageLineupUiTest {
                         players = roster, maxPlayers = maxPlayers, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
                         onRemove = {}, onDismiss = {}, resetUndo = resetUndo, onResetOrder = onReset, onUndoReset = onUndo,
                         onMoveTo = onMoveTo, removedName = removedName, onUndoRemove = onUndoRemove,
+                        error = error, onDismissError = onDismissError,
                     )
                 }
             }
@@ -143,5 +147,63 @@ class ManageLineupUiTest {
     @Test fun `no removal undo is offered when nothing was just removed`() {
         show()
         composeRule.onAllNodesWithTag("remove-undo").assertCountEquals(0)
+    }
+
+    @Test fun `a failed change is shown in the sheet where it happened`() {
+        show(error = "Couldn't save the change")
+        composeRule.onNodeWithTag("manage-error").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage-error").assertTextContains("Couldn't save the change")
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
+    }
+
+    @Test fun `no error is shown in the sheet until a change fails`() {
+        show()
+        composeRule.onAllNodesWithTag("manage-error").assertCountEquals(0)
+    }
+
+    @Test fun `a refused removal shows its error in the sheet and dismissing it keeps the sheet open`() {
+        var error by mutableStateOf<String?>(null)
+        var dismissed = 0
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface { Column {
+                    ManageLineupSheet(
+                        players = players, maxPlayers = 2, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
+                        onRemove = { error = "Couldn't remove Ana" }, onDismiss = {}, error = error,
+                        onDismissError = { dismissed++; error = null },
+                    )
+                } }
+            }
+        }
+        composeRule.onNodeWithTag("player-remove-a", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("manage-error").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage-error-dismiss").performClick()
+        assertEquals(1, dismissed)
+        composeRule.onAllNodesWithTag("manage-error").assertCountEquals(0)
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
+    }
+
+    @Test fun `a removal made here offers Undo in the still-open sheet and the row comes back`() {
+        var removed by mutableStateOf<String?>(null)
+        var undone = 0
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                Surface { Column {
+                    ManageLineupSheet(
+                        players = players, maxPlayers = 2, viewerId = null, onMoveUp = {}, onMoveDown = {}, onSetPosition = { _, _ -> },
+                        onRemove = { removed = it.name }, onDismiss = {}, removedName = removed,
+                        onUndoRemove = { undone++; removed = null },
+                    )
+                } }
+            }
+        }
+        composeRule.onNodeWithTag("player-remove-a", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("remove-undo").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
+        composeRule.onNodeWithTag("remove-undo-action").performClick()
+        assertEquals(1, undone)
+        composeRule.onAllNodesWithTag("remove-undo").assertCountEquals(0)
+        composeRule.onNodeWithTag("manage-lineup").assertIsDisplayed()
     }
 }
