@@ -6,6 +6,7 @@ import { checkAccess } from "../../../../lib/eventAccess";
 import { computePostGameStatus } from "../../../../lib/postgame.server";
 import { findActiveSeason, findCompetitionLock } from "../../../../lib/seasonSetup.server";
 import { hasRecappableGame } from "../../../../lib/eventStory";
+import { parseScoreSets, type SetScore } from "../../../../lib/scoring";
 import { activeParticipantsWhere } from "../../../../lib/activeParticipants.server";
 import { hasValidInviteToken } from "../../../../lib/invite.server";
 import { isBannedFromEvent } from "../../../../lib/eventAuthz.server";
@@ -158,14 +159,16 @@ export const GET: APIRoute = async ({ params, request }) => {
   let gameStatus: string | null = null;
   let gameScoreOne: number | null = null;
   let gameScoreTwo: number | null = null;
+  let gameScoreSets: SetScore[] | null = null;
   if (event.currentGameId) {
     const currentGame = await prisma.game.findUnique({
       where: { id: event.currentGameId },
-      select: { status: true, scoreOne: true, scoreTwo: true },
+      select: { status: true, scoreOne: true, scoreTwo: true, scoreSets: true },
     });
     gameStatus = currentGame?.status ?? null;
     gameScoreOne = currentGame?.scoreOne ?? null;
     gameScoreTwo = currentGame?.scoreTwo ?? null;
+    gameScoreSets = parseScoreSets(currentGame?.scoreSets);
   }
 
   // ADR 0025: declined roster (rsvp=no on the current game) + pending invitees —
@@ -364,6 +367,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     gameStatus,
     gameScoreOne,
     gameScoreTwo,
+    gameScoreSets,
     accessPassword: undefined, // never expose the hash
     hasPassword: !!event.accessPassword,
     ownerId: event.ownerId ?? null,

@@ -680,6 +680,21 @@ describe("Next game — the page around it", () => {
     release(); await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByTestId("score-one")).toHaveTextContent("1");
   });
+
+  it("writes a whole set list on a live tennis game through the same seam", async () => {
+    const user = userEvent.setup();
+    mockSession.data = { user: { id: "owner-9", name: "Sam" } };
+    renderPage({
+      sport: "tennis", dateTime: new Date(Date.now() - 5 * 60_000).toISOString(),
+      gameScoreSets: [{ teamOne: 3, teamTwo: 1 }], players: rows(1),
+    });
+    await screen.findByTestId("live-sets-score");
+    expect(screen.queryByTestId("live-score")).toBeNull();
+    server.on("POST", "/live-score", () => ({ scoreOne: null, scoreTwo: null, scoreSets: [{ teamOne: 4, teamTwo: 1 }] }));
+    await user.click(screen.getByRole("button", { name: "Increase teamOne set score" }));
+    await waitFor(() => expect(server.sent("POST", "/live-score")).toHaveLength(1));
+    expect(server.sent("POST", "/live-score")[0].body).toEqual({ scoreSets: [{ teamOne: 4, teamTwo: 1 }] });
+  });
 });
 
 describe("Next game — the line-up needs no key to read it", () => {

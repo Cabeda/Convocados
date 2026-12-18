@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.convocados.R
+import dev.convocados.data.api.SetScore
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.designsystem.StoryTextRole
 import dev.convocados.ui.theme.style
@@ -441,4 +442,101 @@ fun LiveScore(
         confirmButton = { TextButton(onClick = { value.toIntOrNull()?.takeIf { it >= 0 }?.let { onCorrect(correcting!!, it); correcting = null } }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = { correcting = null }) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+/** Same set-completion rule as the watch and the history record: 6 with a two-game lead, or a won tiebreak. */
+private fun isCompletedLiveSet(set: SetScore): Boolean {
+    val one = set.tiebreakTeamOne
+    val two = set.tiebreakTeamTwo
+    if (one != null && two != null) return maxOf(one, two) >= 7 && kotlin.math.abs(one - two) >= 2
+    val high = maxOf(set.teamOne, set.teamTwo)
+    return high >= 6 && (kotlin.math.abs(set.teamOne - set.teamTwo) >= 2 || high >= 7)
+}
+
+/** Sets won from the completed sets only — an in-progress set contributes nothing. */
+internal fun liveSetsWon(sets: List<SetScore>): Pair<Int, Int> {
+    var one = 0
+    var two = 0
+    sets.forEach { set ->
+        if (!isCompletedLiveSet(set)) return@forEach
+        val tb1 = set.tiebreakTeamOne
+        val tb2 = set.tiebreakTeamTwo
+        val oneWon = if (tb1 != null && tb2 != null) tb1 > tb2 else set.teamOne > set.teamTwo
+        val twoWon = if (tb1 != null && tb2 != null) tb2 > tb1 else set.teamTwo > set.teamOne
+        if (oneWon) one++ else if (twoWon) two++
+    }
+    return one to two
+}
+
+/**
+ * The phone's live set scorer for tennis/padel. Every +/− tap writes the whole list through the
+ * same live `Game` seam as single-number scoring; a tiebreak toggle adds or removes its points.
+ */
+@Composable
+fun LiveSetsScore(
+    teamOneName: String, teamTwoName: String, scoreSets: List<SetScore>, canScore: Boolean,
+    onSave: (List<SetScore>) -> Unit, modifier: Modifier = Modifier,
+) {
+    fun update(index: Int, change: (SetScore) -> SetScore) {
+        onSave(scoreSets.mapIndexed { i, set -> if (i == index) change(set) else set })
+    }
+    fun bump(index: Int, field: String, delta: Int) {
+        update(index) { set ->
+            when (field) {
+                "one" -> set.copy(teamOne = (set.teamOne + delta).coerceAtLeast(0))
+                "two" -> set.copy(teamTwo = (set.teamTwo + delta).coerceAtLeast(0))
+                "tbOne" -> set.copy(tiebreakTeamOne = ((set.tiebreakTeamOne ?: 0) + delta).coerceAtLeast(0))
+                else -> set.copy(tiebreakTeamTwo = ((set.tiebreakTeamTwo ?: 0) + delta).coerceAtLeast(0))
+            }
+        }
+    }
+    fun toggleTiebreak(index: Int) {
+        update(index) { set ->
+            if (set.tiebreakTeamOne == null || set.tiebreakTeamTwo == null)
+                set.copy(tiebreakTeamOne = 0, tiebreakTeamTwo = 0)
+            else set.copy(tiebreakTeamOne = null, tiebreakTeamTwo = null)
+        }
+    }
+
+    val won = liveSetsWon(scoreSets)
+    Column(modifier.fillMaxWidth().padding(top = 12.dp).testTag("live-sets-score")) {
+        Text(
+            "$teamOneName  ${won.first} – ${won.second}  $teamTwoName",
+            style = StoryTextRole.Label.style(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+        )
+        scoreSets.forEachIndexed { index, set ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text("Set ${index + 1}", style = StoryTextRole.Label.style(), modifier = Modifier.testTag("live-sets-label-$index"))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("one" to set.teamOne, "two" to set.teamTwo).forEach { (side, value) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (canScore) TextButton(onClick = { bump(index, side, -1) }, modifier = Modifier.testTag("live-sets-dec-$side-$index")) { Text("−") }
+                            Text(value.toString(), style = StoryNumeralRole.Xl.style(), modifier = Modifier.testTag("live-sets-$side-$index"))
+                            if (canScore) TextButton(onClick = { bump(index, side, 1) }, modifier = Modifier.testTag("live-sets-inc-$side-$index")) { Text("+") }
+                        }
+                    }
+                }
+                if (canScore) OutlinedButton(onClick = { toggleTiebreak(index) }, modifier = Modifier.testTag("live-sets-tiebreak-$index")) {
+                    Text(if (set.tiebreakTeamOne == null || set.tiebreakTeamTwo == null) "Add tiebreak" else "Remove tiebreak")
+                }
+                if (set.tiebreakTeamOne != null && set.tiebreakTeamTwo != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("tbOne" to set.tiebreakTeamOne!!, "tbTwo" to set.tiebreakTeamTwo!!).forEach { (side, value) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (canScore) TextButton(onClick = { bump(index, side, -1) }, modifier = Modifier.testTag("live-sets-dec-$side-$index")) { Text("−") }
+                                Text(value.toString(), modifier = Modifier.testTag("live-sets-$side-$index"))
+                                if (canScore) TextButton(onClick = { bump(index, side, 1) }, modifier = Modifier.testTag("live-sets-inc-$side-$index")) { Text("+") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (canScore) Button(
+            onClick = { onSave(scoreSets + SetScore(0, 0)) },
+            enabled = scoreSets.size < 5,
+            modifier = Modifier.fillMaxWidth().testTag("live-sets-add-set"),
+        ) { Text("Add set") }
+    }
 }

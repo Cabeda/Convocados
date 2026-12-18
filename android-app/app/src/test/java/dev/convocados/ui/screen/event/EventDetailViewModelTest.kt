@@ -2010,4 +2010,43 @@ class EventDetailViewModelTest {
         }
     }
 
+    @Test
+    fun `a set tap writes the whole list and adopts the server's derived score`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val sets = listOf(SetScore(6, 4))
+        coEvery { api.fetchLiveScore(eventId) } returns LiveScore(0, 0, emptyList())
+        coEvery { api.saveLiveScoreSets(eventId, sets) } returns LiveScore(1, 0, sets)
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.state.test {
+            viewModel.load(eventId)
+            advanceUntilIdle()
+            assertEquals(LiveScore(0, 0, emptyList()), expectMostRecentItem().liveScore)
+            viewModel.saveLiveScoreSets(eventId, sets)
+            advanceUntilIdle()
+            assertEquals(LiveScore(1, 0, sets), expectMostRecentItem().liveScore)
+            coVerify { api.saveLiveScoreSets(eventId, sets) }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a failed set write reverts to the previous score and shows an error`() = runTest {
+        coEvery { repository.getEventDetail(eventId) } returns flowOf(mockEvent)
+        coEvery { repository.getPlayers(eventId) } returns flowOf(emptyList())
+        coEvery { repository.getHistory(eventId) } returns flowOf(emptyList())
+        val previous = LiveScore(0, 0, emptyList())
+        coEvery { api.fetchLiveScore(eventId) } returns previous
+        coEvery { api.saveLiveScoreSets(eventId, any()) } throws java.io.IOException("offline")
+        val viewModel = EventDetailViewModel(repository, api, tokenStore, client, settingsStore)
+        viewModel.load(eventId)
+        advanceUntilIdle()
+        assertEquals(previous, viewModel.state.value.liveScore)
+        viewModel.saveLiveScoreSets(eventId, listOf(SetScore(6, 4)))
+        advanceUntilIdle()
+        assertEquals(previous, viewModel.state.value.liveScore)
+        assertNotNull(viewModel.state.value.error)
+    }
+
 }

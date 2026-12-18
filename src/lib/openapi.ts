@@ -1494,10 +1494,10 @@ export const openApiSpec = {
     "/api/events/{id}/live-score": {
       get: { summary: "Get the current Game's live score", tags: ["Events"], parameters: [eventIdParam], responses: { "200": { description: "Live score" }, ...errorResponses } },
       post: {
-        summary: "Score the current Game (+1 or a typed correction)",
+        summary: "Score the current Game (+1, a typed correction, or a whole set list for tennis/padel)",
         tags: ["Events"],
         parameters: [eventIdParam],
-        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["side"], properties: { side: { type: "string", enum: ["one", "two"] }, delta: { type: "integer", minimum: 1 }, score: { type: "integer", minimum: 0 } } } } } },
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { side: { type: "string", enum: ["one", "two"] }, delta: { type: "integer", minimum: 1 }, score: { type: "integer", minimum: 0 }, scoreSets: {} } } } } },
         responses: { "200": { description: "Live score" }, ...errorResponses },
       },
     },

@@ -3,7 +3,7 @@ import { prisma } from "../../../../lib/db.server";
 import { getSession, checkOwnership } from "../../../../lib/auth.helpers.server";
 import { resolveEventReadAccess } from "../../../../lib/eventReadAccess.server";
 import { rateLimitResponse } from "../../../../lib/apiRateLimit.server";
-import { getScoringType } from "../../../../lib/scoring";
+import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScoreSets, validateScoreSets, type SetScore } from "../../../../lib/scoring";
 type Side = "one" | "two";
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 /** The live Game an authorized scorer may edit, or the response explaining why not. */
@@ -15,11 +15,10 @@ async function liveGame(params: { id?: string }, request: Request) {
   const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, session, event.id);
   const isPlayer = await prisma.player.findFirst({ where: { eventId: event.id, userId: session.user.id, archivedAt: null } });
   if (!isOwner && !isAdmin && !isPlayer) return fail(403, "Only the event owner, an admin, or a player may score.");
-  if (getScoringType(event.sport) === "tennis") return fail(400, "Set-scored sports are not supported here.");
   if (!event.currentGameId) return fail(409, "No game in progress.");
-  const game = await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, scoreOne: true, scoreTwo: true } });
+  const game = await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { id: true, status: true, scoreOne: true, scoreTwo: true, scoreSets: true } });
   if (!game || game.status === "cancelled" || game.status === "played") return fail(409, "This game is not in progress.");
-  return { game };
+  return { game, setsScoring: getScoringType(event.sport) === "tennis" };
 }
 /** Read the live score under the same gate as the event page: unlocked events stay public, a locked one needs the password. */
 export const GET: APIRoute = async ({ params, request }) => {
@@ -27,20 +26,45 @@ export const GET: APIRoute = async ({ params, request }) => {
   if (!event) return fail(404, "Not found.");
   const access = await resolveEventReadAccess(request, event, await getSession(request));
   if (!access.granted) return fail(403, "This event is password protected.");
-  const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true } }) : null;
-  return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null });
+  const game = event.currentGameId ? await prisma.game.findUnique({ where: { id: event.currentGameId }, select: { scoreOne: true, scoreTwo: true, scoreSets: true } }) : null;
+  return Response.json({ scoreOne: game?.scoreOne ?? null, scoreTwo: game?.scoreTwo ?? null, scoreSets: parseScoreSets(game?.scoreSets) });
 };
-/** POST `{ side, delta }` increments atomically; `{ side, score }` writes a typed correction. */
+/**
+ * POST `{ side, delta }` increments atomically, `{ side, score }` writes a typed correction, and
+ * `{ scoreSets }` stores the whole validated set list for tennis/padel. A set-scored sport accepts
+ * only `scoreSets`; other sports accept only the scalar forms. The scalar is derived from completed
+ * sets so the watch and the event page agree on when a match is won.
+ */
 export const POST: APIRoute = async ({ params, request }) => {
   const limited = await rateLimitResponse(request, "write"); if (limited) return limited;
-  const resolved = await liveGame(params, request); if (resolved instanceof Response) return resolved;
-  const { game } = resolved;
-  let body: { side?: Side; delta?: unknown; score?: unknown };
+  let body: { side?: Side; delta?: unknown; score?: unknown; scoreSets?: unknown };
   try {
     body = await request.json();
   } catch {
     return fail(400, "Invalid JSON body.");
   }
+  const resolved = await liveGame(params, request); if (resolved instanceof Response) return resolved;
+  const { game, setsScoring } = resolved;
+
+  if (body?.scoreSets !== undefined) {
+    if (!setsScoring) return fail(400, "scoreSets are only supported for tennis and padel events.");
+    if (body.scoreSets === null) {
+      const cleared = await prisma.game.update({ where: { id: game.id }, data: { scoreSets: null, scoreOne: null, scoreTwo: null }, select: { scoreOne: true, scoreTwo: true } });
+      return Response.json({ ...cleared, scoreSets: null });
+    }
+    const errors = validateScoreSets(body.scoreSets);
+    if (errors.length > 0) return fail(400, errors[0]);
+    const sets = body.scoreSets as SetScore[];
+    const match = matchScoreFromSets(sets);
+    const complete = hasCompletedMatch(sets);
+    await prisma.game.update({
+      where: { id: game.id },
+      data: { scoreSets: JSON.stringify(sets), scoreOne: complete ? match.teamOne : null, scoreTwo: complete ? match.teamTwo : null },
+    });
+    return Response.json({ scoreOne: complete ? match.teamOne : null, scoreTwo: complete ? match.teamTwo : null, scoreSets: sets });
+  }
+
+  if (setsScoring) return fail(400, "Set-scored sports require scoreSets.");
   const side = body?.side; if (side !== "one" && side !== "two") return fail(400, "side must be \"one\" or \"two\".");
   let updated: { scoreOne: number | null; scoreTwo: number | null };
   if (body.score !== undefined) {
@@ -56,5 +80,5 @@ export const POST: APIRoute = async ({ params, request }) => {
     await prisma.$executeRawUnsafe(`UPDATE "Game" SET "${column}" = COALESCE("${column}", 0) + ? WHERE "id" = ?`, delta, game.id);
     updated = await prisma.game.findUniqueOrThrow({ where: { id: game.id }, select: { scoreOne: true, scoreTwo: true } });
   }
-  return Response.json(updated);
+  return Response.json({ ...updated, scoreSets: parseScoreSets(game.scoreSets) });
 };

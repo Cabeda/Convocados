@@ -925,9 +925,10 @@ export interface ApiOperations {
       id: string;
     };
     body: {
-      side: "one" | "two";
+      side?: "one" | "two";
       delta?: number;
       score?: number;
+      scoreSets?: unknown;
     };
   };
   "POST /api/events/{id}/players": {

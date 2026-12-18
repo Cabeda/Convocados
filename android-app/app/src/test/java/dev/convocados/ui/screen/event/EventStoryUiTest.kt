@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.data.api.Player
+import dev.convocados.data.api.SetScore
 import dev.convocados.ui.screen.event.story.AddCapsule
 import dev.convocados.ui.screen.event.story.EventHeaderBar
 import dev.convocados.ui.screen.event.story.EventHeaderUi
@@ -25,6 +27,7 @@ import dev.convocados.ui.screen.event.story.SignedOutEntry
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LineupHeader
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGamePhase
 import dev.convocados.ui.screen.event.story.NextGameUi
@@ -307,5 +310,37 @@ class EventStoryUiTest {
         themed { LiveScore("Foxes", "Lions", 0, 0, canScore = false, onIncrement = {}, onCorrect = { _, _ -> }) }
         composeRule.onNodeWithTag("live-score-one").assertIsDisplayed()
         composeRule.onNodeWithTag("live-score-add-one").assertDoesNotExist()
+    }
+
+    @Test fun `a non-scorer sees the sets but no tap controls`() {
+        themed { LiveSetsScore("Foxes", "Lions", listOf(SetScore(4, 2)), canScore = false, onSave = {}) }
+        composeRule.onNodeWithTag("live-sets-score").assertIsDisplayed()
+        composeRule.onNodeWithTag("live-sets-inc-one-0").assertDoesNotExist()
+        composeRule.onNodeWithTag("live-sets-add-set").assertDoesNotExist()
+    }
+
+    @Test fun `a set tap writes the whole list and never goes below zero`() {
+        val sets = mutableStateOf(listOf(SetScore(4, 2)))
+        themed { LiveSetsScore("Foxes", "Lions", sets.value, canScore = true, onSave = { sets.value = it }) }
+        composeRule.onNodeWithTag("live-sets-inc-one-0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(5, sets.value[0].teamOne)
+        assertEquals(2, sets.value[0].teamTwo)
+        repeat(6) { composeRule.onNodeWithTag("live-sets-dec-two-0").performClick(); composeRule.waitForIdle() }
+        assertEquals(0, sets.value[0].teamTwo)
+    }
+
+    @Test fun `a tiebreak toggles on and off and the set list caps at five`() {
+        val sets = mutableStateOf(listOf(SetScore(6, 6)))
+        themed { LiveSetsScore("Foxes", "Lions", sets.value, canScore = true, onSave = { sets.value = it }) }
+        composeRule.onNodeWithTag("live-sets-tiebreak-0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0 to 0, sets.value[0].tiebreakTeamOne to sets.value[0].tiebreakTeamTwo)
+        composeRule.onNodeWithTag("live-sets-inc-tbOne-0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, sets.value[0].tiebreakTeamOne)
+        repeat(4) { composeRule.onNodeWithTag("live-sets-add-set").performClick(); composeRule.waitForIdle() }
+        assertEquals(5, sets.value.size)
+        composeRule.onNodeWithTag("live-sets-add-set").assertIsNotEnabled()
     }
 }

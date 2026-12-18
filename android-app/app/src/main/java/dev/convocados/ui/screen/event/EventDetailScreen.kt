@@ -150,6 +150,7 @@ import dev.convocados.ui.theme.style
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.convocados.ui.screen.event.story.JoinUi
 import dev.convocados.ui.screen.event.story.LiveScore
+import dev.convocados.ui.screen.event.story.LiveSetsScore
 import dev.convocados.ui.screen.event.story.NextGameHeader
 import dev.convocados.ui.screen.event.story.NextGameUi
 import dev.convocados.ui.screen.event.story.isSetsScoringSport
@@ -1191,6 +1192,28 @@ class EventDetailViewModel @Inject constructor(
     fun incrementLiveScore(eventId: String, side: String) = pushLiveScore { api.incrementLiveScore(eventId, side) }
     fun correctLiveScore(eventId: String, side: String, score: Int) = pushLiveScore { api.correctLiveScore(eventId, side, score) }
 
+    /**
+     * Set-scored sports write the whole list. Show the tap immediately, then adopt the server's
+     * answer; if it fails, put the previous score back. A newer tap makes an older answer stale so
+     * two fast taps cannot undo each other.
+     */
+    fun saveLiveScoreSets(eventId: String, scoreSets: List<SetScore>) {
+        val previous = _state.value.liveScore
+        val seq = ++scoreGeneration
+        _state.value = _state.value.copy(liveScore = LiveScore(previous?.scoreOne, previous?.scoreTwo, scoreSets), error = null)
+        viewModelScope.launch {
+            runCatching { api.saveLiveScoreSets(eventId, scoreSets) }
+                .onSuccess {
+                    if (seq != scoreGeneration) return@onSuccess
+                    _state.value = _state.value.copy(liveScore = it, error = null)
+                }
+                .onFailure { e ->
+                    if (seq != scoreGeneration) return@onFailure
+                    _state.value = _state.value.copy(liveScore = previous, error = parseApiErrorMessage(e) ?: "Failed to update score")
+                }
+        }
+    }
+
     private fun pushLiveScore(call: suspend () -> LiveScore) {
         viewModelScope.launch {
             runCatching { call() }
@@ -1987,17 +2010,24 @@ fun EventDetailScreen(
                                         nowMs = nowMs,
                                         onSetPrice = onPayments,
                                     )
-                                    if (gamePhase == NextGamePhase.Live && !isSetsScoringSport(ev.sport)) {
-                                        // Shares the score block's own gate: no needless reads for set-scored sports,
-                                        // and the loop stops when the screen leaves the foreground.
+                                    if (gamePhase == NextGamePhase.Live) {
+                                        // One poll for both score shapes; it stops when the screen leaves the foreground.
                                         PollWhileResumed(intervalMs = LIVE_SCORE_POLL_MS) { viewModel.refreshLiveScore(eventId) }
                                         val canScore = effectiveUser != null && (isOwner || ds.isAdmin || myPlayer != null || ds.isPlayer)
-                                        LiveScore(
-                                            ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
-                                            ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
-                                            { viewModel.incrementLiveScore(eventId, it) },
-                                            { side, score -> viewModel.correctLiveScore(eventId, side, score) },
-                                        )
+                                        if (isSetsScoringSport(ev.sport)) {
+                                            LiveSetsScore(
+                                                ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
+                                                ds.liveScore?.scoreSets ?: emptyList(), canScore,
+                                                { sets -> viewModel.saveLiveScoreSets(eventId, sets) },
+                                            )
+                                        } else {
+                                            LiveScore(
+                                                ev.teamResults?.getOrNull(0)?.name ?: ev.teamOneName, ev.teamResults?.getOrNull(1)?.name ?: ev.teamTwoName,
+                                                ds.liveScore?.scoreOne, ds.liveScore?.scoreTwo, canScore,
+                                                { viewModel.incrementLiveScore(eventId, it) },
+                                                { side, score -> viewModel.correctLiveScore(eventId, side, score) },
+                                            )
+                                        }
                                     }
                                     WhoCollects(
                                         eventId = eventId,
