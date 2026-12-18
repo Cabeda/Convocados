@@ -59,6 +59,7 @@ const {
   mergePrompt = false,
 } = Astro.props;
 import MergeDiscoveryPrompt from "../components/MergeDiscoveryPrompt";
+import { preHydrationThemeScript } from "../lib/themeMode";
 ---
 
 <!doctype html>
@@ -66,6 +67,13 @@ import MergeDiscoveryPrompt from "../components/MergeDiscoveryPrompt";
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {/*
+      Safari 27.3 Adaptive Dark Mode: declare both schemes so Safari does not
+      recolour a page whose MUI theme it cannot see. The inline script below
+      pins the effective scheme to the saved/OS choice before first paint.
+    */}
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline set:html={preHydrationThemeScript()} />
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
     {canonical && <link rel="canonical" href={canonical} />}

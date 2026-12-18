@@ -1,7 +1,8 @@
-import React, { createContext, use, useMemo, useState, useEffect } from "react";
+import React, { createContext, use, useMemo, useState, useEffect, useLayoutEffect } from "react";
 import { ThemeProvider, createTheme, type PaletteMode } from "@mui/material/styles";
 import { CssBaseline } from "@mui/material";
 import { buildThemeOptions } from "../theme";
+import { applyDocumentThemeMode, initialThemeMode, persistThemeMode } from "../lib/themeMode";
 
 type ThemeModeContextType = {
   mode: PaletteMode;
@@ -15,19 +16,16 @@ const ThemeModeContext = createContext<ThemeModeContextType>({
 
 export const useThemeMode = () => use(ThemeModeContext);
 
-function getInitialMode(): PaletteMode {
-  if (typeof window === "undefined") return "light";
-  const stored = localStorage.getItem("themeMode");
-  if (stored === "light" || stored === "dark") return stored;
-  if (window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
-  return "light";
-}
-
 export const ThemeModeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [mode, setMode] = useState<PaletteMode>(getInitialMode);
+  const [mode, setMode] = useState<PaletteMode>(initialThemeMode);
+
+  // layout effect: the effective scheme flips in the same frame as the toggle.
+  useLayoutEffect(() => {
+    applyDocumentThemeMode(mode);
+  }, [mode]);
 
   useEffect(() => {
-    localStorage.setItem("themeMode", mode);
+    persistThemeMode(mode);
   }, [mode]);
 
   const toggleMode = () => setMode((prev) => (prev === "light" ? "dark" : "light"));
