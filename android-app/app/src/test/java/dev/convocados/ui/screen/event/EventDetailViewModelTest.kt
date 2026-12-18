@@ -56,6 +56,9 @@ class EventDetailViewModelTest {
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        // The VM reads the session in load() for the participant seeding deck; a
+        // default keeps the unboxing of StateFlow.value well-typed in every test.
+        every { tokenStore.isAuthenticated } returns kotlinx.coroutines.flow.MutableStateFlow(false)
         // Default: loads succeed. Individual tests override for offline paths.
         coEvery { repository.refreshEventDetail(any()) } returns true
     }
