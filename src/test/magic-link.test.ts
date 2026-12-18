@@ -13,13 +13,13 @@ import pt from "~/lib/i18n/pt";
 import es from "~/lib/i18n/es";
 import fr from "~/lib/i18n/fr";
 import de from "~/lib/i18n/de";
-import it from "~/lib/i18n/it";
+import itLocale from "~/lib/i18n/it";
 
 const ROOT = resolve(__dirname, "../..");
 const source = (path: string) => readFileSync(resolve(ROOT, path), "utf-8");
 
 const LOCALES = {
-  en, pt, es, fr, de, it,
+  en, pt, es, fr, de, it: itLocale,
 } as const;
 
 describe("#2326 magic-link removal — no producer remains in source", () => {
@@ -60,12 +60,15 @@ describe("#2326 magic-link removal — no keys in any shipped web locale", () =>
   }
 });
 
-describe("#2326 magic-link removal — the client has no magicLink method", () => {
-  it("does not export signIn.magicLink", async () => {
+describe("#2326 magic-link removal — the client keeps only the supported methods", () => {
+  it("serves email and social sign-in and has no magic-link source", async () => {
     const { signIn } = await import("~/lib/auth.client");
     expect(signIn).toBeDefined();
-    expect((signIn as unknown as Record<string, unknown>).magicLink).toBeUndefined();
+    // The client is a call-through proxy: any property access returns a
+    // function, and touching an unknown one fires a fetch. So the removed
+    // method is asserted on the source above, never by touching the proxy.
     expect(typeof signIn.email).toBe("function");
     expect(typeof signIn.social).toBe("function");
+    expect(source("src/lib/auth.client.ts")).not.toMatch(/magicLink/i);
   });
 });
