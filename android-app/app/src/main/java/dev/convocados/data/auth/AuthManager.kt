@@ -39,7 +39,7 @@ import javax.inject.Singleton
 
 private const val TAG = "AuthManager"
 
-// ponytail: response for actions that don't return tokens (signup, magic-link)
+// ponytail: response for actions that don't return tokens (signup)
 @Serializable
 data class MobileAuthMessage(
     val success: Boolean = false,
@@ -52,7 +52,6 @@ data class MobileAuthMessage(
 sealed interface AuthResult {
     data class Success(val tokens: OAuthTokens) : AuthResult
     data class NeedsVerification(val message: String) : AuthResult
-    data class MagicLinkSent(val message: String) : AuthResult
     data class Error(val message: String) : AuthResult
     data object Cancelled : AuthResult
 }
@@ -307,39 +306,7 @@ class AuthManager @Inject constructor(
         }
     }
 
-    // ── Magic Link ───────────────────────────────────────────────────────────
-
-    suspend fun sendMagicLink(email: String): AuthResult {
-        return try {
-            // Bind the one-time code to this device (RFC 8252): only the S256
-            // challenge goes to the server; the verifier stays in TokenStore
-            // until the deep link comes back.
-            val verifier = Pkce.generateVerifier()
-            tokenStore.setPkceVerifier(verifier)
-            val response = httpClient.post("$baseUrl/api/auth/mobile-native") {
-                contentType(ContentType.Application.Json)
-                setBody(
-                    mapOf(
-                        "action" to "magic-link",
-                        "email" to email,
-                        "code_challenge" to Pkce.challenge(verifier),
-                        "code_challenge_method" to "S256",
-                    )
-                )
-            }
-            if (!response.status.isSuccess()) {
-                val err = runCatching { response.body<MobileAuthMessage>() }.getOrNull()
-                return AuthResult.Error(err?.error ?: "Could not send magic link")
-            }
-            val msg: MobileAuthMessage = response.body()
-            AuthResult.MagicLinkSent(msg.message)
-        } catch (e: Exception) {
-            Log.e(TAG, "Magic link request failed", e)
-            AuthResult.Error(e.message ?: "Could not send magic link")
-        }
-    }
-
-    // ── Deep Link Callback (magic link returns via existing mobile-callback) ─
+    // ── Deep Link Callback (browser sign-in returns via mobile-callback) ────
 
     suspend fun handleCallback(uri: Uri): Boolean {
         val code = uri.getQueryParameter("code") ?: return false

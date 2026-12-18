@@ -210,7 +210,7 @@ describe("web revocation reaches native tokens (#2324)", () => {
     expect(await prisma.oauthRefreshToken.count()).toBe(0);
   });
 
-  it("does not revoke an in-flight one-time magic-link code", async () => {
+  it("does not revoke an in-flight one-time mobile sign-in code", async () => {
     const user = await seedUser("u-code");
     const acting = await signIn(user.email);
     await prisma.oauthAccessToken.create({

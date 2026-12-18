@@ -74,7 +74,7 @@ export const DELETE: APIRoute = async ({ request }) => {
 
   // Sole-method guard spans both credential tables (#2311): a passkey is a
   // sign-in method too, so unlinking the last Account is allowed only when
-  // a passkey remains. Magic link is not a credential row and never counts.
+  // a passkey remains. Passkeys are the passwordless path (#2326).
   const [count, passkeyCount] = await Promise.all([
     prisma.account.count({ where: { userId } }),
     prisma.passkey.count({ where: { userId } }),

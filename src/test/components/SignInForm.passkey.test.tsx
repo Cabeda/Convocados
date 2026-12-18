@@ -7,13 +7,11 @@ import "@testing-library/jest-dom/vitest";
 
 const mockSignInPasskey = vi.fn();
 const mockSignInEmail = vi.fn().mockResolvedValue({ error: null });
-const mockSignInMagicLink = vi.fn().mockResolvedValue({ error: null, data: null });
 const mockSignInSocial = vi.fn().mockResolvedValue({ data: null, error: null });
 
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: (...a: unknown[]) => mockSignInEmail(...a),
-    magicLink: (...a: unknown[]) => mockSignInMagicLink(...a),
     social: (...a: unknown[]) => mockSignInSocial(...a),
     passkey: (...a: unknown[]) => mockSignInPasskey(...a),
   },
@@ -103,14 +101,31 @@ describe("SignInForm passkey (#2311)", () => {
   );
 
   it("appends the webauthn token to autocomplete on email and password inputs", async () => {
-    const user = userEvent.setup();
     render(<SignInForm callbackURL="/dashboard" />);
     const emailInput = document.querySelector('input[type="email"]');
     expect(emailInput?.getAttribute("autocomplete")).toBe("email webauthn");
-    await user.click(screen.getByRole("tab", { name: /signInWithPassword/ }));
     const passwordInput = document.querySelector('input[type="password"]');
     expect(passwordInput?.getAttribute("autocomplete")).toBe("current-password webauthn");
-    const emailInput2 = document.querySelector('input[type="email"]');
-    expect(emailInput2?.getAttribute("autocomplete")).toBe("email webauthn");
+  });
+});
+
+describe("SignInForm — magic link removed (#2326)", () => {
+  it("renders no tabs and no magic-link submit; the password form is always visible", () => {
+    render(<SignInForm callbackURL="/dashboard" />);
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText(/magicLink/)).toBeNull();
+    expect(document.querySelectorAll("form")).toHaveLength(1);
+    expect(document.querySelector('input[type="password"]')).toBeInTheDocument();
+  });
+
+  it("still signs in with email/password through the one remaining form", async () => {
+    const onSuccess = vi.fn();
+    const user = userEvent.setup();
+    render(<SignInForm callbackURL="/dashboard" onSuccess={onSuccess} />);
+    await user.type(screen.getByLabelText("email"), "a@b.com");
+    await user.type(screen.getByLabelText("password"), "secret");
+    await user.click(screen.getByRole("button", { name: /^signIn$/ }));
+    await waitFor(() => expect(mockSignInEmail).toHaveBeenCalledWith({ email: "a@b.com", password: "secret" }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
   });
 });

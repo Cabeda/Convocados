@@ -5,13 +5,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 const mockSignInEmail = vi.fn();
-const mockSignInMagicLink = vi.fn();
 const mockSignInSocial = vi.fn();
 
 vi.mock("~/lib/auth.client", () => ({
   signIn: {
     email: (...args: unknown[]) => mockSignInEmail(...args),
-    magicLink: (...args: unknown[]) => mockSignInMagicLink(...args),
     social: (...args: unknown[]) => mockSignInSocial(...args),
   },
 }));
@@ -30,7 +28,6 @@ afterEach(() => {
 
 beforeEach(() => {
   mockSignInEmail.mockResolvedValue({ error: null });
-  mockSignInMagicLink.mockResolvedValue({ error: null });
   mockSignInSocial.mockResolvedValue({ redirect: true, url: "https://google.test" });
 });
 
@@ -64,9 +61,7 @@ describe("SignInModal", () => {
     const onSuccess = vi.fn();
     render(<SignInModal open onClose={() => {}} callbackURL="/events/abc" onSuccess={onSuccess} />);
 
-    // Switch to the password tab
-    await user.click(screen.getByRole("tab", { name: /signInWithPassword/ }));
-
+    // One email/password form now — no tab to switch to.
     const inputs = screen.getAllByRole("textbox"); // email field
     await user.type(inputs[0], "a@b.com");
     // password field is not a textbox role (type=password) — grab by label

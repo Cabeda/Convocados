@@ -182,7 +182,7 @@ private fun reviewDestinations(): List<ReviewDestination> {
 
     val login = ReviewDestination("login", "Convocados") {
         LoginContent(LoginUiState(), {}, onSignIn = { _, _ -> }, onSignUp = { _, _, _ -> },
-            onSendMagicLink = {}, onClearMessages = {}, getServerUrl = { "https://example.test" }, setServerUrl = {})
+            onClearMessages = {}, getServerUrl = { "https://example.test" }, setServerUrl = {})
     }
     val home = mockk<GamesViewModel>(relaxed = true)
     every { home.ownedGames } returns MutableStateFlow(FixtureData.games)

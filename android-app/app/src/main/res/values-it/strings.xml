@@ -560,8 +560,6 @@
     <string name="sign_in_with_passkey_unavailable">L’accesso con passkey non è disponibile al momento.</string>
     <string name="no_passkey_on_device">Nessuna passkey disponibile su questo dispositivo</string>
     <string name="passkey_signin_failed">Accesso con passkey non riuscito</string>
-    <string name="magic_link">Link magico</string>
-    <string name="send_magic_link">Invia link magico</string>
     <string name="email">Email</string>
     <string name="name">Nome</string>
     <string name="notify_admin_section_title">Come organizzatore ricevi anche:</string>

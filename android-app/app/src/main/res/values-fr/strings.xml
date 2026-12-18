@@ -560,8 +560,6 @@
     <string name="sign_in_with_passkey_unavailable">La connexion par clé d’accès est indisponible pour le moment.</string>
     <string name="no_passkey_on_device">Aucune clé d’accès sur cet appareil</string>
     <string name="passkey_signin_failed">Échec de la connexion par clé d’accès</string>
-    <string name="magic_link">Lien magique</string>
-    <string name="send_magic_link">Envoyer le lien magique</string>
     <string name="email">E-mail</string>
     <string name="name">Nom</string>
     <string name="notify_admin_section_title">En tant qu\'organisateur, vous recevez aussi :</string>

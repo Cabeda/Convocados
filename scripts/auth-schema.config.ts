@@ -1,5 +1,4 @@
 import { betterAuth } from "better-auth";
-import { magicLink } from "better-auth/plugins/magic-link";
 import { jwt } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import Database from "better-sqlite3";
@@ -14,10 +13,6 @@ import { OAUTH_SCOPES } from "../src/lib/scopes";
 export const auth = betterAuth({
   database: new Database(process.env.AUTH_CLI_DB_PATH ?? "./dev-cli.db"),
   plugins: [
-    magicLink({
-      // Schema-generation-only config — no email delivery needed.
-      sendMagicLink: async () => {},
-    }),
     jwt(),
     oauthProvider({
       loginPage: "/auth/signin",

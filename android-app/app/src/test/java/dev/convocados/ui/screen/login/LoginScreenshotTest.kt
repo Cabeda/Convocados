@@ -1,6 +1,8 @@
 package dev.convocados.ui.screen.login
 
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.convocados.ui.theme.ConvocadosTheme
@@ -30,6 +32,27 @@ class LoginScreenshotTest {
     @Test
     fun login_dark() = snapshot("login_dark", ThemeMode.Dark)
 
+    @Test
+    fun login_hasNoMagicLinkControl() {
+        composeRule.setContent {
+            ConvocadosTheme(themeMode = ThemeMode.Light) {
+                LoginContent(
+                    uiState = LoginUiState(),
+                    onGoogleSignIn = {},
+                    onSignIn = { _, _ -> },
+                    onSignUp = { _, _, _ -> },
+                    onClearMessages = {},
+                    getServerUrl = { "https://convocados.cabeda.dev" },
+                    setServerUrl = {},
+                )
+            }
+        }
+        // #2326: sign-in by email link is gone; only sign-in, sign-up,
+        // Google and passkey remain.
+        composeRule.onNodeWithText("Magic link").assertDoesNotExist()
+        composeRule.onNodeWithText("Send magic link").assertDoesNotExist()
+    }
+
     private fun snapshot(name: String, themeMode: ThemeMode) {
         composeRule.setContent {
             ConvocadosTheme(themeMode = themeMode) {
@@ -38,7 +61,6 @@ class LoginScreenshotTest {
                     onGoogleSignIn = {},
                     onSignIn = { _, _ -> },
                     onSignUp = { _, _, _ -> },
-                    onSendMagicLink = {},
                     onClearMessages = {},
                     getServerUrl = { "https://convocados.cabeda.dev" },
                     setServerUrl = {},

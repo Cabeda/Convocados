@@ -72,9 +72,9 @@ class TokenStore @Inject constructor(@ApplicationContext context: Context) : OAu
     }
 
     /**
-     * PKCE verifier for a magic-link sign-in in progress. It must survive the
-     * browser round trip (and process death), so it lives beside the tokens but
-     * is never sent until the code is exchanged.
+     * PKCE verifier for a browser-to-app sign-in in progress. It must survive
+     * the browser round trip (and process death), so it lives beside the tokens
+     * but is never sent until the code is exchanged.
      */
     fun setPkceVerifier(verifier: String) {
         prefs.edit().putString("pkce_verifier", verifier).apply()

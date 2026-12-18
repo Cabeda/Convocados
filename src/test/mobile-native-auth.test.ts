@@ -356,49 +356,31 @@ describe("POST /api/auth/mobile-native — google-id-token", () => {
   });
 });
 
-describe("POST /api/auth/mobile-native — magic-link", () => {
-  // RFC 7636 Appendix B challenge (S256 of the matching verifier).
-  const PKCE = { code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256" };
+describe("POST /api/auth/mobile-native — magic-link removed (#2326)", () => {
+  // A stale native client may still post the retired action with a full PKCE
+  // payload. It must be refused at dispatch, never forwarded to better-auth:
+  // the old magic-link producer is gone, so the bridge has nothing to do.
+  const STALE_MAGIC_LINK = {
+    action: "magic-link",
+    email: "user@example.com",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+  };
 
-  it("returns 400 when email is missing", async () => {
-    const res = await POST(ctx({ action: "magic-link", email: "" }));
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("Email is required");
-  });
-
-  it("rejects a magic link without a PKCE challenge", async () => {
+  it("rejects a stale magic-link action without calling better-auth", async () => {
     mockAuthHandler.mockClear();
-    const res = await POST(ctx({ action: "magic-link", email: "user@example.com" }));
+    const res = await POST(ctx(STALE_MAGIC_LINK));
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error).toContain("code_challenge");
+    expect(body.error).toContain("Invalid action");
     expect(mockAuthHandler).not.toHaveBeenCalled();
   });
 
-  it("forwards the PKCE challenge to mobile-callback in the magic link", async () => {
-    mockAuthHandler.mockClear();
-    mockAuthHandler.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-
-    const res = await POST(ctx({ action: "magic-link", email: "user@example.com", ...PKCE }));
-    expect(res.status).toBe(200);
+  it("no longer advertises magic-link in the allowed-action error", async () => {
+    const res = await POST(ctx({ action: "nope" }));
     const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.message).toContain("Magic link sent");
-
-    // The callback must carry the exact challenge or every magic-link dies.
-    const { callbackURL } = await (mockAuthHandler.mock.calls[0][0] as Request).json();
-    expect(callbackURL).toContain(`code_challenge=${PKCE.code_challenge}`);
-    expect(callbackURL).toContain("code_challenge_method=S256");
-  });
-
-  it("returns 400 when better-auth rejects the request", async () => {
-    mockAuthHandler.mockResolvedValueOnce(new Response(JSON.stringify({ error: "rate limited" }), { status: 429 }));
-
-    const res = await POST(ctx({ action: "magic-link", email: "user@example.com", ...PKCE }));
-    expect(res.status).toBe(400);
-    const body = await res.json();
-    expect(body.error).toContain("Could not send magic link");
+    expect(body.error).not.toContain("magic-link");
+    expect(body.error).toContain("passkey-signin-options");
   });
 });
 
