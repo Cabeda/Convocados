@@ -507,6 +507,7 @@
     <string name="match_events_add_goal">Ajouter un but</string>
     <string name="match_events_no_events">Aucun but enregistré pour l\'instant.</string>
     <string name="match_events_goal_by">But — %1$s</string>
+    <string name="match_events_no_scorer">But (sans buteur)</string>
     <string name="match_events_assist_by">Passe : %1$s</string>
     <string name="match_events_own_goal">Csc</string>
     <string name="match_events_penalty">Penalty</string>

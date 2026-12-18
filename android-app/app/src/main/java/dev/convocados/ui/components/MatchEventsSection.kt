@@ -39,7 +39,7 @@ data class MatchEventPlayer(val id: String, val name: String)
 
 /** One recorded goal, as rendered by [MatchEventsSection]. */
 data class MatchEventItem(
-    val scorerName: String,
+    val scorerName: String?,
     val assistName: String? = null,
     val minute: Int? = null,
     /** How many goals this entry records. "X scored 3" is one row with count=3. */
@@ -205,7 +205,15 @@ private fun GoalButton(saving: Boolean, players: List<MatchEventPlayer>, onOpen:
 private fun MatchEventRow(e: MatchEventItem) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.match_events_goal_by, e.scorerName), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(
+                text = if (e.scorerName != null) {
+                    stringResource(R.string.match_events_goal_by, e.scorerName)
+                } else {
+                    stringResource(R.string.match_events_no_scorer)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
             if (e.count > 1) {
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.match_events_times, e.count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)

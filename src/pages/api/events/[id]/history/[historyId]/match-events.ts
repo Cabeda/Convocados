@@ -1,5 +1,13 @@
+import { createHash } from "node:crypto";
 import type { APIRoute } from "astro";
-import { prisma } from "../../../../../../lib/db.server";
+import {
+  IDEMPOTENCY_HEADER,
+  getCachedResponse,
+  hasConflictingEntry,
+  makeCacheKey,
+  storeCachedResponse,
+} from "../../../../../../lib/idempotency";
+import { prisma, Prisma } from "../../../../../../lib/db.server";
 import { getSession } from "../../../../../../lib/auth.helpers.server";
 import { rateLimitResponse } from "../../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../../lib/eventLog.server";
@@ -15,6 +23,38 @@ import { resolveCompetitiveDataAccess } from "../../../../../../lib/eventReadAcc
 
 const EVENT_TYPES: MatchEventType[] = ["goal", "assist"];
 const TEAMS: MatchEventTeam[] = ["one", "two", "unknown"];
+const IDEMPOTENCY_FIELDS = [
+  "type", "team", "minute", "count", "ownGoal", "penalty",
+  "scorerEventPlayerId", "scorerName", "assistEventPlayerId", "assistName",
+] as const;
+
+function matchEventPayloadHash(body: Record<string, unknown>): string {
+  const canonical: Record<string, unknown> = {};
+  for (const key of [...IDEMPOTENCY_FIELDS].sort()) {
+    if (body[key] !== undefined) canonical[key] = body[key];
+  }
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+type MatchEventRow = Awaited<ReturnType<typeof prisma.matchEvent.create>>;
+
+/** The wire shape the watch parses; shared by the create and replay paths. */
+function eventPayload(e: MatchEventRow) {
+  return {
+    id: e.id,
+    type: e.type,
+    team: e.team,
+    minute: e.minute,
+    count: e.count,
+    ownGoal: e.ownGoal,
+    penalty: e.penalty,
+    scorerEventPlayerId: e.scorerEventPlayerId,
+    scorerName: e.scorerName,
+    assistEventPlayerId: e.assistEventPlayerId,
+    assistName: e.assistName,
+    createdAt: e.createdAt.toISOString(),
+  };
+}
 
 function toTeam(value: unknown): MatchEventTeam | undefined {
   return typeof value === "string" && (TEAMS as string[]).includes(value)
@@ -142,7 +182,9 @@ export const POST: APIRoute = async ({ params, request }) => {
   const isParticipant = session?.user
     ? await isSettledGameParticipant({ sessionUser: session.user, event, latestHistory: history })
     : false;
-  if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
+  // `allowed` carries the bearer's write scope: a read-only token keeps
+  // isOwner true, so checking the flags alone would let it write.
+  if (!authz.allowed && !passwordHeld && !(isParticipant && !event.accessPassword)) {
     return eventMutationDenied(
       event.accessPassword ? { ...authz, reason: "password_required" } : authz,
       "Forbidden.",
@@ -150,6 +192,41 @@ export const POST: APIRoute = async ({ params, request }) => {
   }
 
   const body = await request.json();
+  const idemKey = request.headers.get(IDEMPOTENCY_HEADER);
+  const idemCacheKey = idemKey
+    ? makeCacheKey(idemKey, `/api/events/${params.id}/history/${params.historyId}/match-events`, userId)
+    : null;
+  const payloadHash = matchEventPayloadHash(body as Record<string, unknown>);
+  if (idemCacheKey) {
+    const cached = getCachedResponse(idemCacheKey, payloadHash);
+    if (cached) {
+      return new Response(cached.body, {
+        status: cached.status,
+        headers: { "content-type": cached.contentType },
+      });
+    }
+    if (hasConflictingEntry(idemCacheKey, payloadHash)) {
+      return Response.json(
+        { error: "Idempotency-Key reused with different payload" },
+        { status: 422 },
+      );
+    }
+  }
+  // Durable replay guard: the cache above is in-process and expires, while the
+  // watch can replay a queued goal after a restart, so the key is also stored
+  // on the row it created.
+  if (idemKey) {
+    const replay = await prisma.matchEvent.findFirst({
+      where: { clientKey: idemKey, createdById: userId, gameHistoryId: history.id },
+    });
+    if (replay) {
+      return Response.json({
+        ok: true,
+        event: eventPayload(replay),
+        score: { teamOne: history.scoreOne ?? 0, teamTwo: history.scoreTwo ?? 0 },
+      });
+    }
+  }
   const type = typeof body.type === "string" && (EVENT_TYPES as string[]).includes(body.type)
     ? (body.type as MatchEventType)
     : "goal";
@@ -166,8 +243,18 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "count must be a positive integer." }, { status: 400 });
   }
 
-  const scorer = await resolveScorer(params.id ?? "", body.scorerEventPlayerId, body.scorerName);
-  if (!scorer) {
+  // A goal may be unattributed (team score, no scorer); an assist still needs
+  // one. Supplying a scorer that cannot be resolved is rejected as before.
+  const hasScorerInput =
+    (typeof body.scorerEventPlayerId === "string" && body.scorerEventPlayerId.length > 0) ||
+    (typeof body.scorerName === "string" && body.scorerName.trim().length > 0);
+  const scorer = hasScorerInput
+    ? await resolveScorer(params.id ?? "", body.scorerEventPlayerId, body.scorerName)
+    : null;
+  if (hasScorerInput && !scorer) {
+    return Response.json({ error: "Scorer not found." }, { status: 400 });
+  }
+  if (type !== "goal" && !scorer) {
     return Response.json({ error: "scorerEventPlayerId or scorerName is required." }, { status: 400 });
   }
 
@@ -175,23 +262,40 @@ export const POST: APIRoute = async ({ params, request }) => {
     ? await resolveScorer(params.id ?? "", body.assistEventPlayerId, body.assistName)
     : null;
 
-  const created = await prisma.matchEvent.create({
-    data: {
-      gameHistoryId: history.id,
-      type,
-      team: team ?? "unknown",
-      minute: minute ?? null,
-      // "Player X scored 3" is one row with count=3 rather than three rows.
-      count: type === "goal" ? count : 1,
-      ownGoal: body.ownGoal === true,
-      penalty: body.penalty === true,
-      scorerEventPlayerId: scorer.id,
-      scorerName: scorer.name,
-      assistEventPlayerId: assist?.id ?? null,
-      assistName: assist?.name ?? null,
-      createdById: userId,
-    },
-  });
+  let created: MatchEventRow;
+  try {
+    created = await prisma.matchEvent.create({
+      data: {
+        gameHistoryId: history.id,
+        type,
+        team: team ?? "unknown",
+        minute: minute ?? null,
+        // "Player X scored 3" is one row with count=3 rather than three rows.
+        count: type === "goal" ? count : 1,
+        ownGoal: body.ownGoal === true,
+        penalty: body.penalty === true,
+        scorerEventPlayerId: scorer?.id ?? null,
+        scorerName: scorer?.name ?? null,
+        assistEventPlayerId: assist?.id ?? null,
+        assistName: assist?.name ?? null,
+        createdById: userId,
+        clientKey: idemKey,
+      },
+    });
+  } catch (e) {
+    // A concurrent replay raced the unique key: answer with the row it created.
+    const raced = idemKey && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002"
+      ? await prisma.matchEvent.findFirst({
+          where: { clientKey: idemKey, createdById: userId, gameHistoryId: history.id },
+        })
+      : null;
+    if (!raced) throw e;
+    return Response.json({
+      ok: true,
+      event: eventPayload(raced),
+      score: { teamOne: history.scoreOne ?? 0, teamTwo: history.scoreTwo ?? 0 },
+    });
+  }
 
   const storedGoals = await prisma.matchEvent.findMany({
     where: { gameHistoryId: history.id, type: "goal" },
@@ -203,7 +307,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   const updated = derived
     ? await prisma.gameHistory.update({
         where: { id: history.id },
-        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo },
+        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo, scoreDerivedFromGoals: true },
       })
     : history;
 
@@ -212,25 +316,16 @@ export const POST: APIRoute = async ({ params, request }) => {
     "history_match_event_created",
     session?.user?.name ?? null,
     userId,
-    { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer.name },
+    { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer?.name ?? null },
   ).catch(() => {});
 
-  return Response.json({
+  const payload = {
     ok: true,
-    event: {
-      id: created.id,
-      type: created.type,
-      team: created.team,
-      minute: created.minute,
-      count: created.count,
-      ownGoal: created.ownGoal,
-      penalty: created.penalty,
-      scorerEventPlayerId: created.scorerEventPlayerId,
-      scorerName: created.scorerName,
-      assistEventPlayerId: created.assistEventPlayerId,
-      assistName: created.assistName,
-      createdAt: created.createdAt.toISOString(),
-    },
+    event: eventPayload(created),
     score: derived ?? { teamOne: updated.scoreOne ?? 0, teamTwo: updated.scoreTwo ?? 0 },
-  }, { status: 201 });
+  };
+  if (idemCacheKey) {
+    storeCachedResponse(idemCacheKey, payloadHash, 201, JSON.stringify(payload), "application/json");
+  }
+  return Response.json(payload, { status: 201 });
 };

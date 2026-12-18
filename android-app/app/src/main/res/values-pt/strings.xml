@@ -622,6 +622,7 @@
     <string name="match_events_add_goal">Adicionar golo</string>
     <string name="match_events_no_events">Ainda não há golos registados.</string>
     <string name="match_events_goal_by">Golo — %1$s</string>
+    <string name="match_events_no_scorer">Golo (sem marcador)</string>
     <string name="match_events_assist_by">Assistência: %1$s</string>
     <string name="match_events_own_goal">Autogolo</string>
     <string name="match_events_penalty">Penálti</string>

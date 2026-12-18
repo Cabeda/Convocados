@@ -1398,8 +1398,8 @@ export const openApiSpec = {
         responses: { "200": { description: "Match event timeline and derived score" } },
       },
       post: {
-        summary: "Log a match event (goal or assist) on a settled game",
-        description: "count records how many goals one entry stands for (\"X scored 3\" is a single row with count=3). Omit it for a single goal.",
+        summary: "Log a match event (goal or assist) on a game",
+        description: "count records how many goals one entry stands for (\"X scored 3\" is a single row with count=3). Omit it for a single goal. A goal may omit the scorer (unattributed goal); an assist requires a scorer.",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
         requestBody: {

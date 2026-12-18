@@ -17,6 +17,7 @@ import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearPlayerDao
 import dev.convocados.wear.data.local.entity.PendingActionEntity
 import dev.convocados.wear.data.local.entity.PendingRosterChangeEntity
+import dev.convocados.wear.data.local.entity.WearHistoryEntity
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -29,6 +30,28 @@ import javax.inject.Singleton
 /** Whether an add reached the server now or was queued for reconnect. */
 enum class AddPlayerOutcome { ADDED, QUEUED, QUEUED_SIGN_IN_REQUIRED }
 
+/** A scorer option in the live goal picker. Null id means resolve by name. */
+data class ScorePlayer(val id: String?, val name: String)
+
+/** The two scoring sides for the live goal picker. */
+data class ScoreRoster(
+    val teamOne: List<ScorePlayer> = emptyList(),
+    val teamTwo: List<ScorePlayer> = emptyList(),
+) {
+    val hasPlayers: Boolean get() = teamOne.isNotEmpty() || teamTwo.isNotEmpty()
+}
+
+@kotlinx.serialization.Serializable
+private data class SnapshotRosterTeam(
+    val team: String = "",
+    val players: List<SnapshotRosterPlayer> = emptyList(),
+)
+
+@kotlinx.serialization.Serializable
+private data class SnapshotRosterPlayer(val name: String, val order: Int = 0)
+
+private val rosterJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
 @Singleton
 class WearTeamRepository @Inject constructor(
     private val client: WearApiClient,
@@ -39,6 +62,38 @@ class WearTeamRepository @Inject constructor(
 ) {
     fun observePlayers(eventId: String): Flow<List<WearPlayerEntity>> =
         playerDao.observePlayers(eventId)
+
+    /**
+     * Roster used by live goal capture. An active game's snapshot is name-only
+     * (resolved by name server-side); a live roster keeps the EventPlayer ids.
+     */
+    suspend fun rosterForScore(eventId: String, history: WearHistoryEntity?): ScoreRoster {
+        history?.teamsSnapshot?.let { snapshot ->
+            val teams = runCatching {
+                rosterJson.decodeFromString<List<SnapshotRosterTeam>>(snapshot)
+            }.getOrNull()
+            if (teams != null) {
+                fun side(index: Int) = teams.getOrNull(index)?.players
+                    ?.sortedBy { it.order }
+                    ?.map { ScorePlayer(id = null, name = it.name) }
+                    .orEmpty()
+                return ScoreRoster(teamOne = side(0), teamTwo = side(1))
+            }
+        }
+        // Local cache only: opening the score screen must never block on a
+        // network roster fetch (GamesViewModel prefetches teams; Teams refreshes).
+        val players = playerDao.observePlayers(eventId).first()
+        fun side(assignment: String) = players
+            .filter { it.teamAssignment == assignment }
+            .sortedBy { it.order }
+            .map { player ->
+                ScorePlayer(
+                    id = player.id.takeUnless { it.startsWith(WearPlayerEntity.LOCAL_PREFIX) },
+                    name = player.name,
+                )
+            }
+        return ScoreRoster(teamOne = side("teamOne"), teamTwo = side("teamTwo"))
+    }
 
     suspend fun refreshTeams(eventId: String): Result<TeamsResponse> = try {
         val response = client.getTeams(eventId)

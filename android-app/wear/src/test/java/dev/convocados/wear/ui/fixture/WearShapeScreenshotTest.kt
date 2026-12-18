@@ -75,6 +75,22 @@ class WearShapeScreenshotTest {
     fun liveScoreSquare() = shot("square_live_score") { liveScore() }
 
     @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun goalScoreRound() = shot("round_goal_score") { goalScore() }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun goalScoreSquare() = shot("square_goal_score") { goalScore() }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun goalPickerRound() = shot("round_goal_picker") { goalPicker() }
+
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun goalPickerSquare() = shot("square_goal_picker") { goalPicker() }
+
+    @Test
     @Config(qualifiers = "w390dp-h390dp-notround")
     fun quickGameSquare() = shot("square_quick_game") { quickGame() }
 
@@ -199,6 +215,38 @@ class WearShapeScreenshotTest {
             onDecrementOne = {},
             onDecrementTwo = {},
             onUndo = {},
+        )
+    }
+
+    @Composable
+    private fun goalScore() {
+        ScoreFixtureContent(
+            state = WearFixtures.goalScore,
+            now = WearFixtures.now,
+            onIncrementOne = {},
+            onIncrementTwo = {},
+            onDecrementOne = {},
+            onDecrementTwo = {},
+            onUndo = {},
+            onSelectTeam = {},
+            onPickScorer = { _, _ -> },
+            onCancelPicker = {},
+        )
+    }
+
+    @Composable
+    private fun goalPicker() {
+        ScoreFixtureContent(
+            state = WearFixtures.goalPicker,
+            now = WearFixtures.now,
+            onIncrementOne = {},
+            onIncrementTwo = {},
+            onDecrementOne = {},
+            onDecrementTwo = {},
+            onUndo = {},
+            onSelectTeam = {},
+            onPickScorer = { _, _ -> },
+            onCancelPicker = {},
         )
     }
 

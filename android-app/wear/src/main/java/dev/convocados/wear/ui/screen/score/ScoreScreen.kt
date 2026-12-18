@@ -27,8 +27,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.wear.compose.material3.*
 import dev.convocados.wear.R
+import dev.convocados.wear.data.repository.ScorePlayer
 import dev.convocados.wear.data.api.TennisTeam
 import dev.convocados.wear.data.api.displayTennisPoint
 import dev.convocados.wear.data.api.displayTennisPointForTeam
@@ -63,6 +65,12 @@ fun ScoreScreen(
     onFinish: () -> Unit = {},
 ) {
     LaunchedEffect(eventId) { viewModel.load(eventId) }
+    // Returning from Teams refreshes the roster so goal mode turns on once
+    // players are assigned.
+    LifecycleResumeEffect(eventId) {
+        viewModel.refreshRoster(eventId)
+        onPauseOrDispose {}
+    }
 
     // ADR 0031 pilot: tier-up after a scored point buzzes once per history.
     val hapticFeedback = LocalHapticFeedback.current
@@ -73,6 +81,14 @@ fun ScoreScreen(
     val state by viewModel.uiState.collectAsState()
     val isAmbient = LocalAmbientMode.current
     val view = LocalView.current
+    LaunchedEffect(isAmbient) {
+        if (isAmbient) viewModel.closeScorerPicker()
+    }
+    LaunchedEffect(state.goalFlash) {
+        if (state.goalFlash != null) {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+    }
     val scorePhase = gameScorePhase(
         dateTime = state.game?.dateTime,
         kickoffEpochMs = state.kickoffEpochMs,
@@ -166,40 +182,47 @@ fun ScoreScreen(
                         }
                     }
                     else -> {
+                        val pickerTeam = state.pickerTeam
                         if (isAmbient) {
                             AmbientScoreDisplay(state = state)
+                        } else if (pickerTeam != null) {
+                            ScorerPicker(
+                                state = state,
+                                team = pickerTeam,
+                                onPickScorer = { scorer -> viewModel.recordGoal(pickerTeam, scorer) },
+                                onCancel = viewModel::closeScorerPicker,
+                            )
+                        } else if (state.isTennisScoring) {
+                            TennisScoreEditor(
+                                state = state,
+                                onIncrementOne = viewModel::incrementScoreOne,
+                                onDecrementOne = viewModel::decrementScoreOne,
+                                onIncrementTwo = viewModel::incrementScoreTwo,
+                                onDecrementTwo = viewModel::decrementScoreTwo,
+                                onNextSet = viewModel::advanceSet,
+                                onToggleTiebreak = viewModel::toggleTiebreak,
+                                onTeams = onTeams,
+                                onFinish = onFinish,
+                                onUndo = {
+                                    viewModel.undoLastScore()
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                },
+                            )
                         } else {
-                            if (state.isTennisScoring) {
-                                TennisScoreEditor(
-                                    state = state,
-                                    onIncrementOne = viewModel::incrementScoreOne,
-                                    onDecrementOne = viewModel::decrementScoreOne,
-                                    onIncrementTwo = viewModel::incrementScoreTwo,
-                                    onDecrementTwo = viewModel::decrementScoreTwo,
-                                    onNextSet = viewModel::advanceSet,
-                                    onToggleTiebreak = viewModel::toggleTiebreak,
-                                    onTeams = onTeams,
-                                    onFinish = onFinish,
-                                    onUndo = {
-                                        viewModel.undoLastScore()
-                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    },
-                                )
-                            } else {
-                                ScoreEditor(
-                                    state = state,
-                                    onIncrementOne = viewModel::incrementScoreOne,
-                                    onDecrementOne = viewModel::decrementScoreOne,
-                                    onIncrementTwo = viewModel::incrementScoreTwo,
-                                    onDecrementTwo = viewModel::decrementScoreTwo,
-                                    onTeams = onTeams,
-                                    onFinish = onFinish,
-                                    onUndo = {
-                                        viewModel.undoLastScore()
-                                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    },
-                                )
-                            }
+                            ScoreEditor(
+                                state = state,
+                                onIncrementOne = viewModel::incrementScoreOne,
+                                onDecrementOne = viewModel::decrementScoreOne,
+                                onIncrementTwo = viewModel::incrementScoreTwo,
+                                onDecrementTwo = viewModel::decrementScoreTwo,
+                                onTeams = onTeams,
+                                onFinish = onFinish,
+                                onSelectTeam = viewModel::selectTeamForGoal,
+                                onUndo = {
+                                    viewModel.undoLastScore()
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                },
+                            )
                         }
                     }
                 }
@@ -227,6 +250,9 @@ fun ScoreFixtureContent(
     onNextSet: () -> Unit = {},
     onToggleTiebreak: () -> Unit = {},
     onUndo: () -> Unit = {},
+    onSelectTeam: (Team) -> Unit = {},
+    onPickScorer: (Team, ScorePlayer?) -> Unit = { _, _ -> },
+    onCancelPicker: () -> Unit = {},
 ) {
     Box(
         Modifier
@@ -240,8 +266,16 @@ fun ScoreFixtureContent(
                     .scoreEdgePadding(contentPadding),
                 contentAlignment = Alignment.Center,
             ) {
+                val pickerTeam = state.pickerTeam
                 if (isAmbient) {
                     AmbientScoreDisplay(state)
+                } else if (pickerTeam != null) {
+                    ScorerPicker(
+                        state = state,
+                        team = pickerTeam,
+                        onPickScorer = { scorer -> onPickScorer(pickerTeam, scorer) },
+                        onCancel = onCancelPicker,
+                    )
                 } else if (state.isTennisScoring) {
                     TennisScoreEditor(
                         state = state,
@@ -265,6 +299,7 @@ fun ScoreFixtureContent(
                         onDecrementTwo = onDecrementTwo,
                         onTeams = onTeams,
                         onFinish = onFinish,
+                        onSelectTeam = onSelectTeam,
                         onUndo = onUndo,
                         nowOverride = now,
                     )
@@ -597,18 +632,34 @@ internal fun ScoreEditor(
     onTeams: () -> Unit,
     onFinish: () -> Unit,
     onUndo: () -> Unit,
+    onSelectTeam: (Team) -> Unit = {},
     nowOverride: Instant? = null,
 ) {
     // Stable callbacks so the tiles skip recomposition when the time overlay
     // ticks every second (the tiles themselves don't depend on time).
-    val incOne = remember(onIncrementOne) { onIncrementOne }
+    val goalMode = state.isGoalMode
+    val incOne = remember(onIncrementOne, onSelectTeam, goalMode) {
+        if (goalMode) ({ onSelectTeam(Team.ONE) }) else onIncrementOne
+    }
     val decOne = remember(onDecrementOne) { onDecrementOne }
-    val incTwo = remember(onIncrementTwo) { onIncrementTwo }
+    val incTwo = remember(onIncrementTwo, onSelectTeam, goalMode) {
+        if (goalMode) ({ onSelectTeam(Team.TWO) }) else onIncrementTwo
+    }
     val decTwo = remember(onDecrementTwo) { onDecrementTwo }
+    val selectLabelOne = stringResource(R.string.goal_pick_scorer_for, state.teamOneName)
+    val selectLabelTwo = stringResource(R.string.goal_pick_scorer_for, state.teamTwoName)
+    val undoLabel = stringResource(R.string.undo_last_point)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .semantics {
+                if (goalMode) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(undoLabel) { onUndo(); true },
+                    )
+                }
+            }
             .pointerInput(Unit) {
                 // Swipe up opens Teams; swipe down undoes the last score edit.
                 val threshold = 64.dp.toPx()
@@ -645,6 +696,8 @@ internal fun ScoreEditor(
                 modifier = Modifier.weight(1f),
                 shape = RectangleShape,
                 nameStyle = tennisNameStyle(),
+                onClickLabel = if (goalMode) selectLabelOne else "Add a point to ${state.teamOneName}",
+                allowDecrement = !goalMode,
             )
             TeamScoreButton(
                 teamName = state.teamTwoName,
@@ -659,6 +712,8 @@ internal fun ScoreEditor(
                 // rounded second half it has always had.
                 shape = if (isRound) MaterialTheme.shapes.large else RectangleShape,
                 nameStyle = tennisNameStyle(),
+                onClickLabel = if (goalMode) selectLabelTwo else "Add a point to ${state.teamTwoName}",
+                allowDecrement = !goalMode,
             )
         }
 
@@ -724,26 +779,50 @@ internal fun ScoreTimeOverlay(
                 Button(onClick = onFinish) {
                     Text(stringResource(R.string.finish_game))
                 }
-                // The hint is a nicety: under the Finish button it would sit on
-                // the team names. It only shows where the display has room for
-                // both the button and the hint.
-                val showTeamsHint = LocalConfiguration.current.screenWidthDp >= 320 &&
-                    LocalDensity.current.fontScale < LARGE_FONT_SCALE
-                if (showTeamsHint) {
+                val flash = state.goalFlash
+                if (flash != null) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    // Pill background (same treatment as GameClock) so the hint stays
-                    // legible where the edge-progress marker crosses 12 o'clock.
+                    val noScorer = stringResource(R.string.goal_no_scorer)
+                    val flashText = when {
+                        flash.failed -> stringResource(R.string.goal_save_failed)
+                        flash.nothingToUndo -> stringResource(R.string.nothing_to_undo)
+                        flash.undo -> stringResource(R.string.undo_goal_flash, flash.scorerName ?: noScorer)
+                        else -> stringResource(R.string.goal_flash, flash.scorerName ?: noScorer)
+                    }
                     Text(
-                        text = stringResource(R.string.teams_hint),
+                        text = flashText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
+                            .padding(horizontal = 12.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                             .padding(horizontal = 10.dp, vertical = 2.dp),
                     )
+                } else {
+                    // The hint is a nicety: under the Finish button it would sit on
+                    // the team names. It only shows where the display has room for
+                    // both the button and the hint.
+                    val showTeamsHint = LocalConfiguration.current.screenWidthDp >= 320 &&
+                        LocalDensity.current.fontScale < LARGE_FONT_SCALE
+                    if (showTeamsHint) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        // Pill background (same treatment as GameClock) so the hint stays
+                        // legible where the edge-progress marker crosses 12 o'clock.
+                        Text(
+                            text = stringResource(R.string.teams_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
         }

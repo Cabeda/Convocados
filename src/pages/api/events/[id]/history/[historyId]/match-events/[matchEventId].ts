@@ -9,7 +9,8 @@ import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } f
 
 /**
  * DELETE — remove a Match Event and re-derive the game's score from what is
- * left. When the last goal goes, the manually entered score stands again.
+ * left. When the last goal goes: if the stored score was derived from goals it
+ * resets to 0-0; a manually entered score stands.
  *
  * Same authorization as creating one (ADR 0039): Owner, Admin, Statistician,
  * or a participant of that Game.
@@ -38,7 +39,9 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const isParticipant = session?.user
     ? await isSettledGameParticipant({ sessionUser: session.user, event, latestHistory: history })
     : false;
-  if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
+  // `allowed` carries the bearer's write scope: a read-only token keeps
+  // isOwner true, so checking the flags alone would let it write.
+  if (!authz.allowed && !passwordHeld && !(isParticipant && !event.accessPassword)) {
     return eventMutationDenied(
       event.accessPassword ? { ...authz, reason: "password_required" } : authz,
       "Forbidden.",
@@ -62,9 +65,14 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const updated = derived
     ? await prisma.gameHistory.update({
         where: { id: history.id },
-        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo },
+        data: { scoreOne: derived.teamOne, scoreTwo: derived.teamTwo, scoreDerivedFromGoals: true },
       })
-    : history;
+    : history.scoreDerivedFromGoals
+      ? await prisma.gameHistory.update({
+          where: { id: history.id },
+          data: { scoreOne: 0, scoreTwo: 0, scoreDerivedFromGoals: false },
+        })
+      : history;
 
   logEvent(
     params.id ?? "",

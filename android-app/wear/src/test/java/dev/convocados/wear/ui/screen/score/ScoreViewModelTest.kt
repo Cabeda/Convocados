@@ -11,9 +11,16 @@ import dev.convocados.wear.data.alarm.GameSettings
 import dev.convocados.wear.data.alarm.GameSettingsStore
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
+import dev.convocados.wear.data.local.entity.WearMatchEventEntity
+import dev.convocados.wear.data.repository.GoalRecordOutcome
+import dev.convocados.wear.data.repository.GoalUndoOutcome
+import dev.convocados.wear.data.repository.ScorePlayer
+import dev.convocados.wear.data.repository.ScoreRoster
 import dev.convocados.wear.data.repository.StartOutcome
 import dev.convocados.wear.data.repository.WearGameRepository
+import dev.convocados.wear.data.repository.WearMatchEventRepository
 import dev.convocados.wear.data.repository.WearScoreRepository
+import dev.convocados.wear.data.repository.WearTeamRepository
 import androidx.work.WorkManager
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +46,8 @@ class ScoreViewModelTest {
     private val settingsStore = mockk<GameSettingsStore>(relaxed = true)
     private val workManager = mockk<WorkManager>(relaxed = true)
     private val client = mockk<WearApiClient>(relaxed = true)
+    private val teamRepository = mockk<WearTeamRepository>(relaxed = true)
+    private val matchEventRepository = mockk<WearMatchEventRepository>(relaxed = true)
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
@@ -48,6 +57,10 @@ class ScoreViewModelTest {
         every { settingsStore.current(any()) } returns GameSettings()
         every { repository.observeStartNeedsSignIn(any()) } returns flowOf(false)
         every { settingsStore.update(any(), any()) } answers { secondArg<(GameSettings) -> GameSettings>().invoke(GameSettings()) }
+        coEvery { teamRepository.rosterForScore(any(), any()) } returns ScoreRoster()
+        every { matchEventRepository.observePendingCount(any()) } returns flowOf(0)
+        every { matchEventRepository.observeGoals(any(), any()) } returns flowOf(emptyList())
+        coEvery { matchEventRepository.refresh(any(), any()) } returns Result.success(Unit)
     }
 
     @After
@@ -56,14 +69,21 @@ class ScoreViewModelTest {
     }
 
     private fun makeViewModel(): ScoreViewModel {
-        val vm = ScoreViewModel(repository, scoreRepository, settingsStore, workManager, client)
+        val vm = ScoreViewModel(
+            repository, scoreRepository, settingsStore, workManager, client,
+            teamRepository, matchEventRepository,
+        )
         vm.tickProvider = { flowOf(Instant.now()) }
+        vm.nowProvider = { Instant.parse("2025-01-01T10:00:00Z").toEpochMilli() }
         return vm
     }
 
     @Test
     fun `initial state is loading`() = runTest {
-        val viewModel = ScoreViewModel(repository, scoreRepository, settingsStore, workManager, client)
+        val viewModel = ScoreViewModel(
+            repository, scoreRepository, settingsStore, workManager, client,
+            teamRepository, matchEventRepository,
+        )
 
         viewModel.uiState.test {
             val state = awaitItem()
@@ -242,6 +262,197 @@ class ScoreViewModelTest {
 
         coVerify(exactly = 1) { scoreRepository.submitScore("e1", "h1", 3, 0, any(), any()) }
         coVerify(exactly = 0) { scoreRepository.submitScore("e1", "h1", 1, 0, any(), any()) }
+    }
+
+    @Test
+    fun `roster switches the score screen into goal mode and opens the picker`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 0, 0)
+        val roster = ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+            teamTwo = listOf(ScorePlayer("p2", "Bob")),
+        )
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns roster
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isLoading)
+        assertTrue(state.isGoalMode)
+        assertEquals(roster, state.goalRoster)
+        assertNull(state.pickerTeam)
+
+        viewModel.selectTeamForGoal(Team.ONE)
+        assertEquals(Team.ONE, viewModel.uiState.value.pickerTeam)
+
+        viewModel.incrementScoreOne()
+        advanceUntilIdle()
+        assertEquals(0, viewModel.uiState.value.scoreOne)
+        coVerify(exactly = 0) { scoreRepository.submitScore(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `recording a goal calls the match repository and undo removes it`() = runTest {
+        val game = makeGame("e1", time = Instant.parse("2025-01-01T10:00:00Z"))
+        val history = makeHistory("h1", "e1", 0, 0)
+        val roster = ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+            teamTwo = emptyList(),
+        )
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns roster
+        coEvery {
+            matchEventRepository.recordGoal("e1", "h1", "one", 15, "p1", "Alice")
+        } returns GoalRecordOutcome(localId = 11L, queued = false)
+        coEvery {
+            matchEventRepository.undoGoal("e1", "h1", 11L)
+        } returns GoalUndoOutcome(removed = true)
+
+        val viewModel = makeViewModel()
+        viewModel.nowProvider = { Instant.parse("2025-01-01T10:15:30Z").toEpochMilli() }
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.selectTeamForGoal(Team.ONE)
+        viewModel.recordGoal(Team.ONE, ScorePlayer("p1", "Alice"))
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.pickerTeam)
+        assertEquals(ScoreFlash(scorerName = "Alice"), viewModel.uiState.value.goalFlash)
+        coVerify { matchEventRepository.recordGoal("e1", "h1", "one", 15, "p1", "Alice") }
+
+        viewModel.undoLastScore()
+        runCurrent()
+
+        coVerify { matchEventRepository.undoGoal("e1", "h1", 11L) }
+        assertEquals(ScoreFlash(scorerName = "Alice", undo = true), viewModel.uiState.value.goalFlash)
+    }
+
+    @Test
+    fun `goal without a scorer is recorded as unattributed`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 0, 0)
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+        coEvery {
+            matchEventRepository.recordGoal("e1", "h1", "two", any(), null, null)
+        } returns GoalRecordOutcome(localId = 12L, queued = true)
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.recordGoal(Team.TWO, null)
+        runCurrent()
+
+        coVerify { matchEventRepository.recordGoal("e1", "h1", "two", any(), null, null) }
+        assertEquals(ScoreFlash(scorerName = null), viewModel.uiState.value.goalFlash)
+    }
+
+    @Test
+    fun `roster on a tennis game stays in set scoring`() = runTest {
+        val game = makeGame("e1").copy(sport = "tennis")
+        val history = makeHistory("h1", "e1", 0, 0)
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isGoalMode)
+        assertTrue(viewModel.uiState.value.isTennisScoring)
+    }
+
+    @Test
+    fun `refreshRoster enables goal mode once teams are assigned`() = runTest {
+        val game = makeGame("e1")
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(null)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster()
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isGoalMode)
+
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+        viewModel.refreshRoster("e1")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isGoalMode)
+    }
+
+    @Test
+    fun `manual pre-goal score shows until the first goal becomes the score source`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 2, 1)
+        val events = MutableStateFlow<List<WearMatchEventEntity>>(emptyList())
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+        every { matchEventRepository.observeGoals("e1", "h1") } returns events
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isGoalMode)
+        assertEquals(2, viewModel.uiState.value.scoreOne)
+        assertEquals(1, viewModel.uiState.value.scoreTwo)
+
+        events.value = listOf(
+            WearMatchEventEntity(
+                localId = 1, eventId = "e1", historyId = "h1",
+                team = "one", scorerName = "Alice",
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.scoreOne)
+        assertEquals(0, viewModel.uiState.value.scoreTwo)
+    }
+
+    @Test
+    fun `undo with no session goals explains instead of silently doing nothing`() = runTest {
+        val game = makeGame("e1")
+        val history = makeHistory("h1", "e1", 0, 0)
+        coEvery { repository.getGame("e1") } returns game
+        coEvery { repository.refreshHistory("e1") } returns Result.success(Unit)
+        coEvery { repository.observeLatestHistoryForEvent("e1") } returns flowOf(history)
+        coEvery { teamRepository.rosterForScore("e1", any()) } returns ScoreRoster(
+            teamOne = listOf(ScorePlayer("p1", "Alice")),
+        )
+
+        val viewModel = makeViewModel()
+        viewModel.load("e1")
+        advanceUntilIdle()
+
+        viewModel.undoLastScore()
+        runCurrent()
+
+        assertEquals(ScoreFlash(nothingToUndo = true), viewModel.uiState.value.goalFlash)
+        coVerify(exactly = 0) { matchEventRepository.undoGoal(any(), any(), any()) }
     }
 
     @Test

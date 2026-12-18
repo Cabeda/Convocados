@@ -1771,6 +1771,7 @@ statsGoals: "Tore",
   matchEventsShowDetails: "Minute, Vorlage oder Eigentor hinzufügen",
   matchEventsHideDetails: "Details ausblenden",
   matchEventsTimes: "×{count}",
+  matchEventsNoScorer: "Tor (kein Torschütze)",
   // ADR 0055 — a person's own Payment Details
   myPaymentDetails: "Wie man dir zahlt",
   myPaymentDetailsDesc: "Speichere deine Daten einmal. Wenn du der Zahler eines Spiels bist, sieht die Gruppe, wohin sie das Geld schicken soll, statt auf das Konto des Organisators.",

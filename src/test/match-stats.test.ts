@@ -120,6 +120,22 @@ describe("GET event match-stats", () => {
     expect(alice.ownGoals).toBe(1);
   });
 
+  it("ignores unattributed goals in the scorer table", async () => {
+    const event = await seedEvent();
+    const history = await seedHistory(event.id);
+    await prisma.matchEvent.createMany({
+      data: [
+        { gameHistoryId: history.id, type: "goal", team: "one", scorerName: null },
+        { gameHistoryId: history.id, type: "goal", team: "one", scorerName: "Alice" },
+      ],
+    });
+
+    const res = await getMatchStats(getCtx({ id: event.id }));
+    const body = await res.json();
+    expect(body.scorers).toHaveLength(1);
+    expect(body.scorers[0]).toMatchObject({ name: "Alice", goals: 1 });
+  });
+
   it("hides the table from a non-owner when showCompetitiveData is false", async () => {
     const ownerId = await seedUser("owner");
     const viewerId = await seedUser("viewer");

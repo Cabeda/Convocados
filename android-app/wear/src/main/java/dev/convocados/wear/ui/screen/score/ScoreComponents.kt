@@ -240,6 +240,9 @@ internal fun TeamScoreButton(
      * one at a large font scale, or the name is cut to "Northsi…".
      */
     nameStyle: TextStyle? = null,
+    onClickLabel: String = "Add a point to $teamName",
+    /** Goal mode selects the team for the scorer picker; it never decrements. */
+    allowDecrement: Boolean = true,
 ) {
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -316,23 +319,27 @@ internal fun TeamScoreButton(
                 // Default ripple (Expressive touch response) alongside the
                 // press-scale above.
                 enabled = enabled,
-                onClickLabel = "Add a point to $teamName",
-                onLongClickLabel = "Remove a point from $teamName",
+                onClickLabel = onClickLabel,
+                onLongClickLabel = if (allowDecrement) "Remove a point from $teamName" else null,
                 onClick = {
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     onIncrement()
                 },
-                onLongClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    onDecrement()
-                    // Keep decrementing while the finger stays down.
-                    scope.launch {
-                        while (holding.value) {
-                            delay(REPEAT_DECREMENT_DELAY_MS)
-                            onDecrement()
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onLongClick = if (allowDecrement) {
+                    {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        onDecrement()
+                        // Keep decrementing while the finger stays down.
+                        scope.launch {
+                            while (holding.value) {
+                                delay(REPEAT_DECREMENT_DELAY_MS)
+                                onDecrement()
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            }
                         }
                     }
+                } else {
+                    null
                 },
             )
             .pointerInput(Unit) {

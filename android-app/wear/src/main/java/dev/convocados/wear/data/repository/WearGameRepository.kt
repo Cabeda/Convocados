@@ -9,6 +9,7 @@ import dev.convocados.wear.data.local.dao.PendingActionDao
 import dev.convocados.wear.data.local.dao.PendingScoreDao
 import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearHistoryDao
+import dev.convocados.wear.data.local.dao.WearMatchEventDao
 import dev.convocados.wear.data.local.entity.PendingActionEntity
 import dev.convocados.wear.data.local.entity.WearGameEntity
 import dev.convocados.wear.data.local.entity.WearHistoryEntity
@@ -36,6 +37,7 @@ class WearGameRepository @Inject constructor(
     private val teamRepository: WearTeamRepository,
     private val pendingScoreDao: PendingScoreDao,
     private val pendingActionDao: PendingActionDao,
+    private val matchEventDao: WearMatchEventDao,
 ) {
     /** Observable list of all cached games, sorted by dateTime. */
     fun observeGames(): Flow<List<WearGameEntity>> = gameDao.getAllGames()
@@ -267,6 +269,7 @@ class WearGameRepository @Inject constructor(
             .forEach { local ->
                 historyDao.insertAll(listOf(local.copy(id = serverId)))
                 pendingScoreDao.rekeyHistory(local.id, serverId)
+                matchEventDao.rekeyHistory(local.id, serverId)
                 historyDao.deleteById(local.id)
             }
         refreshHistory(eventId)
@@ -278,6 +281,7 @@ class WearGameRepository @Inject constructor(
             .filter { it.id.startsWith(LOCAL_START_PREFIX) }
             .forEach { local ->
                 pendingScoreDao.deleteByHistory(eventId, local.id)
+                matchEventDao.deleteForHistory(eventId, local.id)
                 historyDao.deleteById(local.id)
             }
     }

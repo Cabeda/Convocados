@@ -31,10 +31,20 @@ keyed on **`GameHistory`** (the same home as `MvpVote` and the score):
 - A new per-Event **Statistician** role (`EventAdmin.role`, default `admin`) may log Match
   Events without any other admin power.
 
+## Amendment (live Wear capture)
+
+The Wear OS live-score screen records goals live as Match Events on the game's
+`GameHistory`: tapping a team then a scorer (or "No scorer") posts a Goal with the
+team side and the game-clock minute. A Goal may therefore be **unattributed** —
+`scorerName` is nullable when nobody is credited; it still counts in the derived
+team score, renders as "Goal (no scorer)", and is excluded from per-player stats.
+Set-based sports keep their set scoring. A real-time feed/read model remains out of
+scope.
+
 ## Consequences
 
-- Goals and assists are post-game only; a live clock and real-time feed are explicitly deferred
-  to a separate feature.
+- Goals and assists may be captured live from Wear or added post-game from phone/web;
+  a real-time feed is still deferred.
 - Per-player goals/assists and the top-scorer view are computed by **replaying** Match Events,
   not by denormalized counters on `EventPlayer`.
 - v1 ships the API plus the Android app; web and iOS follow as parity debt.

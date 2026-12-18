@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { resetIdempotencyCache } from "~/lib/idempotency";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: vi.fn(),
@@ -14,10 +15,10 @@ const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { GET as listEvents, POST as createEvent } from "~/pages/api/events/[id]/history/[historyId]/match-events";
 
-function postCtx(params: Record<string, string>, body: unknown) {
+function postCtx(params: Record<string, string>, body: unknown, headers: Record<string, string> = {}) {
   const request = new Request("http://localhost/api/test", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   return { request, params } as any;
@@ -197,7 +198,7 @@ describe("POST match-events", () => {
     expect(res.status).toBe(400);
   });
 
-  it("rejects a missing scorer name", async () => {
+  it("allows an unattributed goal without a scorer", async () => {
     const owner = await seedUser("Owner");
     mockAuth(owner.id, "Owner");
     const event = await seedEvent({ ownerId: owner.id });
@@ -205,9 +206,89 @@ describe("POST match-events", () => {
 
     const res = await createEvent(postCtx(
       { id: event.id, historyId: history.id },
-      { type: "goal", team: "one" },
+      { type: "goal", team: "one", minute: 7 },
+    ));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.event.scorerName).toBeNull();
+    expect(body.event.scorerEventPlayerId).toBeNull();
+    expect(body.event.team).toBe("one");
+    expect(body.score).toEqual({ teamOne: 1, teamTwo: 0 });
+  });
+
+  it("still requires a scorer for an assist", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+
+    const res = await createEvent(postCtx(
+      { id: event.id, historyId: history.id },
+      { type: "assist", team: "one" },
     ));
     expect(res.status).toBe(400);
+  });
+
+  it("marks a goal-derived score and replays an Idempotency-Key retry once", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const key = `goal-${Date.now()}-${Math.random()}`;
+    const body = { type: "goal", team: "one", scorerName: "Alice" };
+
+    const first = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+    const replay = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(replay.status).toBe(201);
+    expect((await replay.json()).event.id).toBe(firstBody.event.id);
+    expect(await prisma.matchEvent.count({ where: { gameHistoryId: history.id } })).toBe(1);
+    const stored = await prisma.gameHistory.findUnique({ where: { id: history.id } });
+    expect(stored?.scoreOne).toBe(1);
+    expect(stored?.scoreDerivedFromGoals).toBe(true);
+  });
+
+  it("does not duplicate a goal after the in-process idempotency cache is gone", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const key = `goal-${Date.now()}-${Math.random()}`;
+    const body = { type: "goal", team: "one", scorerName: "Alice" };
+
+    const first = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+
+    // The 5-minute TTL expired, or the server restarted, before the watch replayed.
+    resetIdempotencyCache();
+
+    const replay = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).event.id).toBe(firstBody.event.id);
+    expect(await prisma.matchEvent.count({ where: { gameHistoryId: history.id } })).toBe(1);
+  });
+
+  it("rejects an Idempotency-Key reused with a different goal payload", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const key = `goal-${Date.now()}-${Math.random()}`;
+
+    const first = await createEvent(postCtx(
+      { id: event.id, historyId: history.id },
+      { type: "goal", team: "one", scorerName: "Alice" },
+      { "Idempotency-Key": key },
+    ));
+    expect(first.status).toBe(201);
+    const conflict = await createEvent(postCtx(
+      { id: event.id, historyId: history.id },
+      { type: "goal", team: "two", scorerName: "Alice" },
+      { "Idempotency-Key": key },
+    ));
+    expect(conflict.status).toBe(422);
   });
 
   it("keeps the manual score when no goals exist", async () => {

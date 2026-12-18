@@ -14,6 +14,7 @@ import dev.convocados.wear.data.local.dao.WearGameDao
 import dev.convocados.wear.data.local.dao.WearPlayerDao
 import dev.convocados.wear.data.local.entity.PendingActionEntity
 import dev.convocados.wear.data.local.entity.PendingRosterChangeEntity
+import dev.convocados.wear.data.local.entity.WearHistoryEntity
 import dev.convocados.wear.data.local.entity.WearPlayerEntity
 import io.mockk.*
 import kotlinx.coroutines.flow.first
@@ -513,6 +514,44 @@ class WearTeamRepositoryTest {
         // drop the player the phone just assigned.
         coVerify { pendingRosterChangeDao.deleteByEventId("e1") }
         coVerify(exactly = 0) { client.updateTeams(any(), any()) }
+    }
+
+    @Test
+    fun `rosterForScore reads the active game snapshot by name`() = runTest {
+        val history = WearHistoryEntity(
+            id = "h1", eventId = "e1", dateTime = "2026-01-01T00:00:00Z",
+            scoreOne = 0, scoreTwo = 0, teamOneName = "Red", teamTwoName = "Blue",
+            editable = true,
+            teamsSnapshot = """[{"team":"Red","players":[{"name":"Alice","order":0}]},{"team":"Blue","players":[{"name":"Bob","order":0},{"name":"Cara","order":1}]}]""",
+        )
+
+        val roster = repository.rosterForScore("e1", history)
+
+        assertEquals(ScoreRoster(listOf(ScorePlayer(null, "Alice")), listOf(ScorePlayer(null, "Bob"), ScorePlayer(null, "Cara"))), roster)
+        coVerify(exactly = 0) { client.getTeams(any()) }
+    }
+
+    @Test
+    fun `rosterForScore uses live roster ids and drops local ids`() = runTest {
+        coEvery { playerDao.observePlayers("e1") } returns flowOf(
+            listOf(
+                WearPlayerEntity("p1", "e1", "Alice", 0, "teamOne"),
+                WearPlayerEntity("${WearPlayerEntity.LOCAL_PREFIX}key", "e1", "Bob", 1, "teamOne"),
+                WearPlayerEntity("p2", "e1", "Cara", 0, "teamTwo"),
+                WearPlayerEntity("p3", "e1", "Dan", 0, "unassigned"),
+            ),
+        )
+
+        val roster = repository.rosterForScore("e1", null)
+
+        assertEquals(
+            ScoreRoster(
+                teamOne = listOf(ScorePlayer("p1", "Alice"), ScorePlayer(null, "Bob")),
+                teamTwo = listOf(ScorePlayer("p2", "Cara")),
+            ),
+            roster,
+        )
+        assertTrue(roster.hasPlayers)
     }
 
     // ── #1441 in-game substitution: offline survival ──────────────────────
