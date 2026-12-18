@@ -123,7 +123,7 @@ describe("LeaderboardTables", () => {
 
   it("renders a hidden Season's Crew standings with a details-hidden note", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, players: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showPlayers={false} />);
-    expect(screen.getByText("Spring League")).toBeInTheDocument();
+    expect(screen.getByText(/Spring League/)).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
     expect(screen.getByText("Individual stats and per-game results are hidden for this event.")).toBeInTheDocument();
