@@ -124,7 +124,14 @@ describe("an ended one-off with no history row: the score creates it", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ scoreOne: 3, scoreTwo: 1, status: "played" });
     expect(rows[0].dateTime.getTime()).toBe(dateTime.getTime());
-    expect(rows[0].teamsSnapshot).toContain("Alice");
+    // The first save materialises the current draw onto the Game's durable
+    // roll; the history row's frozen blobs stay empty.
+    expect(rows[0].teamsSnapshot).toBeNull();
+    const participants = await prisma.gameParticipant.findMany({
+      where: { gameId: game.id },
+      include: { eventPlayer: true },
+    });
+    expect(participants.map((p) => p.eventPlayer.name)).toContain("Alice");
   });
 
   it("saving again edits the same row instead of creating a second one", async () => {

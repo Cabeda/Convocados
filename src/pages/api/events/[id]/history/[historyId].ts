@@ -19,55 +19,39 @@ import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant, settledGameId, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
 import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
-import { getGameSettlement, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
+import { getGameSettlement, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
 import { perPlayerShare } from "../../../../../lib/gameCost";
 import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
-import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
-import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
+import { loadReplayLineup } from "../../../../../lib/gameRoster.server";
+import { applyTeamsToGame, applyPaymentsToGame, type SnapshotTeam, type SnapshotPayment } from "../../../../../lib/gameDualWrite.server";
+import {
+  currentDrawTeams,
+  freshHistoryData,
+  historyBodyPayments,
+  historyBodyTeams,
+  historyWire,
+  servedPaymentsRaw,
+  servedTeamsRaw,
+  servedTeamsRawMap,
+} from "../../../../../lib/historyWire.server";
 
 const log = createLogger("history-patch");
 
 /**
- * Build a GameHistory row from a "played" live Game. The live Game model does
- * not store team assignments, so we reconstruct them from the event-level
- * teamResults (the canonical source for the current occurrence) and the
- * payments from the current EventCost. Used when the history PATCH is hit with
- * a Game id that has no GameHistory snapshot yet (ADR 0016).
+ * Build the GameHistory row for a "played" live Game that has no history entry
+ * yet (ADR 0016). The row carries scores/names only — the frozen blobs are no
+ * longer a source of truth, so a freshly created row starts with null ones.
  */
-async function buildSnapshotForGame(eventId: string, game: { id: string; dateTime: Date; status: string; scoreOne: number | null; scoreTwo: number | null; scoreSets: string | null; teamOneName: string | null; teamTwoName: string | null; isFriendly: boolean }) {
+async function historyRowForGame(eventId: string, game: { id: string; dateTime: Date; status: string; scoreOne: number | null; scoreTwo: number | null; scoreSets: string | null; teamOneName: string | null; teamTwoName: string | null; isFriendly: boolean }) {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    include: {
-      teamResults: { include: { members: { orderBy: { order: "asc" } } } },
-      eventCost: { include: { payments: true } },
-    },
+    select: { teamOneName: true, teamTwoName: true },
   });
 
-  const teamsSnapshot = event?.teamResults.length
-    ? JSON.stringify(
-        event.teamResults.map((tr) => ({
-          team: tr.name,
-          formation: tr.formation,
-          players: tr.members.map((m) => ({ name: m.name, order: m.order, slot: m.slot })),
-        })),
-      )
-    : null;
-
-  const paymentsSnapshot = event?.eventCost?.payments.length
-    ? JSON.stringify(
-        event.eventCost.payments.map((p) => ({
-          playerName: p.playerName,
-          amount: p.amount,
-          status: p.status,
-          method: p.method,
-        })),
-      )
-    : null;
-
-  return {
+  return freshHistoryData({
     eventId,
     dateTime: game.dateTime,
     status: "played" as const,
@@ -76,13 +60,28 @@ async function buildSnapshotForGame(eventId: string, game: { id: string; dateTim
     scoreSets: game.scoreSets,
     teamOneName: game.teamOneName ?? event?.teamOneName ?? "Team 1",
     teamTwoName: game.teamTwoName ?? event?.teamTwoName ?? "Team 2",
-    teamsSnapshot,
-    paymentsSnapshot,
     isFriendly: game.isFriendly,
     source: "live" as const,
     eloProcessed: false,
-  };
+  });
 }
+
+/** History reads carry every editable field except the retired snapshot blobs. */
+const HISTORY_READ_SELECT = {
+  id: true,
+  eventId: true,
+  dateTime: true,
+  status: true,
+  scoreOne: true,
+  scoreTwo: true,
+  scoreSets: true,
+  teamOneName: true,
+  teamTwoName: true,
+  createdAt: true,
+  source: true,
+  eloProcessed: true,
+  isFriendly: true,
+} as const;
 
 /**
  * The lineups ELO processing must credit: the durable Game roll when the
@@ -134,35 +133,42 @@ export const GET: APIRoute = async ({ params, request }) => {
 
   // Scoped to the Event whose gate was evaluated above: a foreign entry id is
   // a 404, not a read granted by an unrelated Event's finances grant.
-  const gh = await prisma.gameHistory.findFirst({ where: { id: params.historyId, eventId } });
+  const gh = await prisma.gameHistory.findFirst({
+    where: { id: params.historyId, eventId },
+    select: HISTORY_READ_SELECT,
+  });
   if (gh) {
     // The replay deltas are derived from the same durable lineups the roster
     // read serves, so a purged/merged name cannot survive in eloUpdates.
     let eloUpdates = null;
     // The occurrence's Game through the shared chooser: a kickoff edit
     // re-times the Game away from its history's dateTime, so a dateTime
-    // lookup would serve the frozen snapshot for a drifted occurrence.
+    // lookup would serve a different occurrence's roll.
     const sourceGameId = await settledGameId(event, gh);
     if (!hideCompetitive) {
-      const historyRows = await prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } });
+      const historyRows = await prisma.gameHistory.findMany({
+        where: { eventId },
+        orderBy: { dateTime: "asc" },
+        select: { id: true, dateTime: true, status: true, scoreOne: true, scoreTwo: true, scoreSets: true, isFriendly: true },
+      });
       const gameIdByHistory = await settledGameIdsByOccurrence(
         historyRows.map((h) => ({
           key: h.id,
           event,
-          latestHistory: { id: h.id, teamsSnapshot: h.teamsSnapshot, dateTime: h.dateTime, createdAt: h.createdAt },
+          latestHistory: { id: h.id, dateTime: h.dateTime },
         })),
       );
-      const served = await servedTeamsSnapshots(
+      const served = await servedTeamsRawMap(
         eventId,
-        historyRows.map((h) => ({ key: h.id, gameId: gameIdByHistory.get(h.id) ?? null, dateTime: h.dateTime, teamsSnapshot: h.teamsSnapshot })),
+        historyRows.map((h) => ({ key: h.id, gameId: gameIdByHistory.get(h.id) ?? null, dateTime: h.dateTime })),
       );
       eloUpdates = computeHistoryDeltas(
-        historyRows.map((h) => ({ ...h, teamsSnapshot: served.get(h.id) ?? null })),
+        historyRows.map((h) => ({ ...h, legacyTeamsRaw: served.get(h.id) ?? null })),
         await initialRatingsMap(eventId),
       ).get(gh.id) ?? null;
     }
     // Resolve the source Game (same occurrence) so payments read from the
-    // durable GamePayment rows instead of the stale legacy snapshot.
+    // durable GamePayment rows, never from a frozen blob.
     const sourceGame = sourceGameId
       ? await prisma.game.findFirst({
           where: { id: sourceGameId, eventId },
@@ -172,23 +178,14 @@ export const GET: APIRoute = async ({ params, request }) => {
     const paymentConfig = sourceGame?.status === "played" && canReadFinances
       ? await getGameSettlement(eventId, sourceGame.id)
       : null;
-    // A source Game exists (any status): never serve the raw frozen blob —
-    // it resurrects purged/merged names. Projected-or-null; frozen fallback
-    // is only for occurrences with no Game at all.
-    const paymentsSnapshot = !canReadFinances
-      ? null
-      : paymentConfig
-        ? settlementPaymentsSnapshot(paymentConfig)
-        : sourceGame
-          ? null
-          : gh.paymentsSnapshot;
+    const paymentsRaw = canReadFinances ? servedPaymentsRaw(paymentConfig) : null;
     // A Game is the durable occurrence: its roll is the lineup, including an
-    // empty one left by a purge/merge. Only a pre-Game row serves the frozen copy.
-    const teamsSnapshot = await servedTeamsSnapshot(eventId, {
+    // empty one left by a purge/merge. A pre-Game legacy row has no roll.
+    const teamsRaw = await servedTeamsRaw(eventId, {
       gameId: sourceGame?.id ?? null,
       dateTime: gh.dateTime,
-      teamsSnapshot: gh.teamsSnapshot,
     });
+    const wire = historyWire(teamsRaw, paymentsRaw);
 
     // Goal timeline (ADR 0039). Set-based sports have no goals, and the hidden
     // competitive data includes it: the goals re-derive the score.
@@ -229,8 +226,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       scoringType: getScoringType(event.sport),
       teamOneName: gh.teamOneName,
       teamTwoName: gh.teamTwoName,
-      teamsSnapshot,
-      paymentsSnapshot,
+      ...wire,
       paymentConfig,
       createdAt: gh.createdAt.toISOString(),
       source: gh.source,
@@ -249,25 +245,19 @@ export const GET: APIRoute = async ({ params, request }) => {
     where: { id: params.historyId, eventId },
   });
   if (game && game.status === "played") {
-    const snap = await buildSnapshotForGame(eventId, game);
-    // Payments come from the game's settlement rows (who actually paid), not
-    // the stale eventCost snapshot.
+    // Payments come from the game's settlement rows (who actually paid).
     const paymentConfig = canReadFinances ? await getGameSettlement(eventId, game.id) : null;
-    const paymentsSnapshot = canReadFinances ? settlementPaymentsSnapshot(paymentConfig) : null;
-    // The Game's durable roll is the lineup; the event-level reconstruction is
-    // only the pre-materialisation fallback (an empty roll stays empty).
-    const teamsSnapshot = await servedTeamsSnapshot(eventId, {
-      gameId: game.id,
-      dateTime: game.dateTime,
-      teamsSnapshot: snap.teamsSnapshot,
-    });
+    const paymentsRaw = canReadFinances ? servedPaymentsRaw(paymentConfig) : null;
+    // The Game's durable roll is the lineup (an empty roll stays empty).
+    const teamsRaw = await servedTeamsRaw(eventId, { gameId: game.id, dateTime: game.dateTime });
+    const wire = historyWire(teamsRaw, paymentsRaw);
     // A played Game with no history row yet is the recap's first save: the
     // PATCH also accepts a linked player on the live roster, drawn or not.
     const isParticipant = !!session?.user && (
       await isSettledGameParticipant({
         sessionUser: session.user,
         event,
-        latestHistory: { teamsSnapshot: snap.teamsSnapshot, dateTime: game.dateTime },
+        latestHistory: { dateTime: game.dateTime },
       }) ||
       await isLinkedOnLiveRoster(game.id, session.user.id)
     );
@@ -284,8 +274,7 @@ export const GET: APIRoute = async ({ params, request }) => {
       scoringType: getScoringType(event.sport),
       teamOneName: game.teamOneName ?? event.teamOneName ?? "Team 1",
       teamTwoName: game.teamTwoName ?? event.teamTwoName ?? "Team 2",
-      teamsSnapshot,
-      paymentsSnapshot,
+      ...wire,
       paymentConfig,
       createdAt: game.createdAt.toISOString(),
       source: "live",
@@ -303,12 +292,12 @@ export const GET: APIRoute = async ({ params, request }) => {
  * pre-Game) and payments finance-gated from the durable settlement. Spreading
  * the raw row would serve the purged/merged-away name back in client state.
  */
-async function servedPatchSnapshots(
+async function servedPatchWire(
   eventId: string,
-  occurrence: { dateTime: Date; teamsSnapshot: string | null; paymentsSnapshot: string | null },
+  occurrence: { dateTime: Date },
   mirrorGameId: string | null | undefined,
   canReadFinances: boolean,
-): Promise<{ teamsSnapshot: string | null; paymentsSnapshot: string | null }> {
+) {
   // An explicit null mirror/chooser result is a resolved no-Game: only an
   // absent argument may fall back to the dateTime pairing, or the PATCH
   // response would resurrect a Game the chooser excluded.
@@ -320,23 +309,16 @@ async function servedPatchSnapshots(
   const paymentConfig = sourceGame?.status === "played" && canReadFinances
     ? await getGameSettlement(eventId, sourceGame.id)
     : null;
-  const paymentsSnapshot = !canReadFinances
-    ? null
-    : paymentConfig
-      ? settlementPaymentsSnapshot(paymentConfig)
-      : sourceGame
-        ? null
-        : occurrence.paymentsSnapshot;
-  const teamsSnapshot = await servedTeamsSnapshot(eventId, {
+  const paymentsRaw = canReadFinances ? servedPaymentsRaw(paymentConfig) : null;
+  const teamsRaw = await servedTeamsRaw(eventId, {
     gameId: sourceGame?.id ?? null,
     dateTime: occurrence.dateTime,
-    teamsSnapshot: occurrence.teamsSnapshot,
   });
-  return { teamsSnapshot, paymentsSnapshot };
+  return historyWire(teamsRaw, paymentsRaw);
 }
 
-/** The columns a history PATCH may set, so the first save can write them into the row it creates. */
-type HistoryPatch = Partial<Pick<GameHistory, "status" | "scoreOne" | "scoreTwo" | "scoreSets" | "teamsSnapshot" | "paymentsSnapshot" | "isFriendly">>;
+/** The columns a history PATCH may still set on the history row itself. */
+type HistoryPatch = Partial<Pick<GameHistory, "status" | "scoreOne" | "scoreTwo" | "scoreSets" | "isFriendly">>;
 
 /**
  * The occurrence's history row, created with `data` when it has none. One step per occurrence: the
@@ -400,7 +382,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
         historyId = entry.id;
       } else {
         lazyGame = game;
-        entry = { id: "", createdAt: new Date(), ...(await buildSnapshotForGame(params.id ?? "", game)) };
+        entry = { id: "", createdAt: new Date(), ...(await historyRowForGame(params.id ?? "", game)) };
       }
     }
   }
@@ -411,12 +393,19 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   /** Make the row if it is still to be made (idempotent), writing `patch` into it in the same step. */
   const ensureEntry = async (patch: HistoryPatch = {}) => {
     if (!lazyGame || !entry) return;
+    const game = lazyGame;
     const { id: _id, createdAt: _createdAt, ...snap } = entry;
     const { row, created } = await createHistoryOnce(params.id ?? "", { ...snap, ...patch });
     if (!created) before = row; // another save made it first: this one edits theirs
     entry = row;
     historyId = row.id;
     lazyGame = null;
+    // The first save materialises the current draw onto the Game (not into a
+    // history blob), so later reads and the edit seat use the durable roll.
+    if (created) {
+      const draw = await currentDrawTeams(params.id ?? "");
+      if (draw) await applyTeamsToGame({ id: game.id, eventId: params.id ?? "", dateTime: game.dateTime }, draw);
+    }
   };
 
   // Allow owner, admin, or any player who participated in the settled game.
@@ -467,7 +456,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   // The finance gate GET applies, short-circuited for the owner/admin the
   // mutation seam already resolved (they always pass it).
   const servedFor = async (row: GameHistory) =>
-    servedPatchSnapshots(
+    servedPatchWire(
       params.id!,
       row,
       chooserGameId,
@@ -505,8 +494,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const served = await servedFor(updated);
     return Response.json({
       ...updated,
-      teamsSnapshot: served.teamsSnapshot,
-      paymentsSnapshot: served.paymentsSnapshot,
+      ...served,
       id: params.historyId, // ponytail: use original requested id so client can match state
       scoreSets: parseScoreSets(updated.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -522,10 +510,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   // who played in it, and a caller holding the password. On an unlocked Event
   // the #658 participant allowance is preserved; unrelated users are blocked.
   const canSettle = isOwner || isAdmin || passwordHeld || isParticipant;
-  if (body.paymentsSnapshot !== undefined && !canSettle) {
+  const incomingTeams = historyBodyTeams(body);
+  const incomingPayments = historyBodyPayments(body);
+  if (incomingPayments !== undefined && !canSettle) {
     return Response.json({ error: "Only the event owner, admin, or a participant can edit payments." }, { status: 403 });
   }
-  if (body.teamsSnapshot !== undefined && !canSettle) {
+  if (incomingTeams !== undefined && !canSettle) {
     return Response.json({ error: "Only the event owner, admin, or a participant can edit teams." }, { status: 403 });
   }
 
@@ -556,10 +546,9 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     // exists), never the frozen snapshot: a cost edit after a purge must not
     // recreate the removed player's legacy payment row.
     let playerNames: string[] = [];
-    const servedTeams = await servedTeamsSnapshot(params.id!, {
+    const servedTeams = await servedTeamsRaw(params.id!, {
       gameId: mirrorGame?.id ?? null,
       dateTime: entry.dateTime,
-      teamsSnapshot: entry.teamsSnapshot,
     });
     if (servedTeams) {
       try {
@@ -643,17 +632,8 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       }
     }
 
-    // Update the paymentsSnapshot in GameHistory to reflect new amounts
-    if (entry.paymentsSnapshot) {
-      try {
-        const payments = JSON.parse(entry.paymentsSnapshot) as Array<{ playerName: string; amount: number; status: string; method?: string }>;
-        const updatedPayments = payments.map((p) => ({ ...p, amount: newShare }));
-        await prisma.gameHistory.update({
-          where: { id: historyId },
-          data: { paymentsSnapshot: JSON.stringify(updatedPayments) },
-        });
-      } catch { /* skip malformed */ }
-    }
+    // The GamePayment roll above is authoritative for the new amount; the
+    // history row's frozen blob is deliberately left untouched.
 
     logEvent(params.id ?? "", "history_cost_updated", session.user.name ?? session.user.email ?? "Unknown", session.user.id, {
       historyId: entry.id, date: entry.dateTime.toISOString().slice(0, 10), newTotal, newShare,
@@ -663,8 +643,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     const served = await servedFor(refreshed!);
     return Response.json({
       ...refreshed,
-      teamsSnapshot: served.teamsSnapshot,
-      paymentsSnapshot: served.paymentsSnapshot,
+      ...served,
       id: params.historyId,
       scoreSets: parseScoreSets(refreshed!.scoreSets),
       scoringType: getScoringType(event.sport),
@@ -712,10 +691,20 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     }
     clearStructuredScore = body.scoreOne !== undefined || body.scoreTwo !== undefined;
   }
-  const teamsSnapshot = body.teamsSnapshot !== undefined ? JSON.stringify(body.teamsSnapshot) : undefined;
-  const paymentsSnapshot = body.paymentsSnapshot !== undefined
-    ? (body.paymentsSnapshot === null ? null : JSON.stringify(body.paymentsSnapshot))
+  // The teams/payments edit writes the durable Game roll, never the history
+  // blob. An explicit null clears nothing (same as the old null blob).
+  const teams = incomingTeams !== undefined && incomingTeams !== null
+    ? (Array.isArray(incomingTeams) ? incomingTeams as SnapshotTeam[] : null)
     : undefined;
+  if (teams === null || (teams && (teams.length !== 2 || teams.some((t) => !t?.team || !Array.isArray(t.players))))) {
+    return Response.json({ error: "teams must contain exactly 2 teams with players." }, { status: 400 });
+  }
+  const payments = incomingPayments !== undefined && incomingPayments !== null
+    ? (Array.isArray(incomingPayments) ? incomingPayments as SnapshotPayment[] : null)
+    : undefined;
+  if (payments === null && incomingPayments !== null) {
+    return Response.json({ error: "payments must be an array." }, { status: 400 });
+  }
 
   const patch: HistoryPatch = {
     ...(status !== undefined && { status }),
@@ -723,57 +712,74 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     ...(scoreTwo !== undefined && { scoreTwo: isNaN(scoreTwo as number) ? null : scoreTwo }),
     ...(scoreSetsProvided && { scoreSets }),
     ...(clearStructuredScore && { scoreSets: null }),
-    ...(teamsSnapshot !== undefined && { teamsSnapshot }),
-    ...(paymentsSnapshot !== undefined && { paymentsSnapshot }),
   };
 
   // Everything above is checked: only now does the first save make the row, with the patch in it.
   await ensureEntry(patch);
 
   const updated = await prisma.$transaction(async (tx) => {
-  const entryAfter = await tx.gameHistory.update({ where: { id: historyId }, data: patch });
+    const entryAfter = await tx.gameHistory.update({ where: { id: historyId }, data: patch });
 
-  // Dual-write the occurrence data to the Game model (ADR 0016) so readers
-  // that migrated off GameHistory never see a stale score/status/roster. The
-  // teams mirror and its settlement re-sync share this transaction, so a torn
-  // write can never leave the roll and the ledger disagreeing.
-  if (mirrorGame) {
-    const scoreChanged =
-      status !== undefined ||
-      scoreOne !== undefined ||
-      scoreTwo !== undefined ||
-      scoreSetsProvided ||
-      clearStructuredScore;
-    if (scoreChanged) {
-      await tx.game.update({
-        where: { id: mirrorGame.id },
+    // Dual-write the occurrence data to the Game model (ADR 0016) so readers
+    // that migrated off GameHistory never see a stale score/status/roster.
+    let targetGameId = mirrorGame?.id ?? null;
+    if (!targetGameId && (teams || payments)) {
+      // A pre-Game legacy row materialises its occurrence Game on its first
+      // teams/payments edit: there is no durable roll to write into yet.
+      const created = await tx.game.create({
         data: {
-          ...(status !== undefined && { status }),
-          ...(scoreOne !== undefined && { scoreOne: isNaN(scoreOne as number) ? null : scoreOne }),
-          ...(scoreTwo !== undefined && { scoreTwo: isNaN(scoreTwo as number) ? null : scoreTwo }),
-          ...(scoreSetsProvided && { scoreSets }),
-          ...(clearStructuredScore && { scoreSets: null }),
+          eventId: params.id ?? "",
+          dateTime: entryAfter.dateTime,
+          status: entryAfter.status === "played" ? "played" : "cancelled",
+          scoreOne: entryAfter.scoreOne,
+          scoreTwo: entryAfter.scoreTwo,
+          scoreSets: entryAfter.scoreSets,
+          teamOneName: entryAfter.teamOneName,
+          teamTwoName: entryAfter.teamTwoName,
+          isFriendly: entryAfter.isFriendly,
+          source: "historical",
+          eloProcessed: entryAfter.eloProcessed,
         },
       });
+      targetGameId = created.id;
     }
-    if (teamsSnapshot !== undefined) {
-      await applyTeamsSnapshotToGame(
-        { id: mirrorGame.id, eventId: params.id ?? "", dateTime: entryAfter.dateTime },
-        entryAfter.teamsSnapshot,
-        tx,
-      );
-      // Keep the durable payment roll aligned with the lineup this edit just
-      // wrote. A team move can leave a player's GameParticipant order past the
-      // bench; without a re-sync their GamePayment row stays stale or archived
-      // even though they played.
-      await syncGamePaymentsTx(tx, mirrorGame.id, params.id ?? "");
+    if (targetGameId) {
+      const scoreChanged =
+        status !== undefined ||
+        scoreOne !== undefined ||
+        scoreTwo !== undefined ||
+        scoreSetsProvided ||
+        clearStructuredScore;
+      if (scoreChanged) {
+        await tx.game.update({
+          where: { id: targetGameId },
+          data: {
+            ...(status !== undefined && { status }),
+            ...(scoreOne !== undefined && { scoreOne: isNaN(scoreOne as number) ? null : scoreOne }),
+            ...(scoreTwo !== undefined && { scoreTwo: isNaN(scoreTwo as number) ? null : scoreTwo }),
+            ...(scoreSetsProvided && { scoreSets }),
+            ...(clearStructuredScore && { scoreSets: null }),
+          },
+        });
+      }
+      if (teams) {
+        await applyTeamsToGame(
+          { id: targetGameId, eventId: params.id ?? "", dateTime: entryAfter.dateTime },
+          teams,
+          tx,
+        );
+        // Keep the durable payment roll aligned with the lineup this edit just
+        // wrote. A team move can leave a player's GameParticipant order past the
+        // bench; without a re-sync their GamePayment row stays stale or archived
+        // even though they played.
+        await syncGamePaymentsTx(tx, targetGameId, params.id ?? "");
+      }
+      if (payments) {
+        await applyPaymentsToGame({ id: targetGameId }, payments, params.id ?? "", tx);
+      }
     }
-    if (paymentsSnapshot !== undefined) {
-      await mirrorPaymentsSnapshotToGame(mirrorGame, entryAfter.paymentsSnapshot, params.id ?? "", tx);
-    }
-  }
 
-  return entryAfter;
+    return entryAfter;
   });
 
   // Log activity for each type of change
@@ -788,7 +794,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       scoreSets: parseScoreSets(updated.scoreSets),
     });
   }
-  if (teamsSnapshot !== undefined) {
+  if (teams) {
     logEvent((params.id ?? ""), "history_teams_updated", actor, actorId, {
       historyId: entry.id, date: historyDate,
     });
@@ -800,8 +806,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     });
     if (eventCost) {
       try {
-        const newTeams = JSON.parse(updated.teamsSnapshot ?? "[]") as Array<{ players: Array<{ name: string }> }>;
-        const newPlayerNames = newTeams.flatMap((t) => t.players.map((p) => p.name));
+        const newPlayerNames = teams.flatMap((t) => (t.players ?? []).map((p) => p.name ?? ""));
         // Per-player share = total / required playing slots (maxPlayers), NOT
         // the roster size in the new teams — the per-player price is fixed.
         const share = perPlayerShare(eventCost.totalAmount, event.maxPlayers);
@@ -833,7 +838,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       historyId: entry.id, date: historyDate, status: updated.status,
     });
   }
-  if (paymentsSnapshot !== undefined) {
+  if (payments) {
     logEvent((params.id ?? ""), "history_payments_updated", actor, actorId, {
       historyId: entry.id, date: historyDate,
     });
@@ -859,7 +864,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   // Recalculate all ratings when teams or scores change on an already-processed game
   if (
     updated.eloProcessed &&
-    (teamsSnapshot !== undefined || scoreOne !== undefined || scoreTwo !== undefined || scoreSetsProvided)
+    (!!teams || scoreOne !== undefined || scoreTwo !== undefined || scoreSetsProvided)
   ) {
     try {
       await recalculateAllRatings((params.id ?? ""));
@@ -929,14 +934,13 @@ export const PATCH: APIRoute = async ({ params, request }) => {
       isFriendly: updated.isFriendly,
       scoreOne: updated.scoreOne,
       scoreTwo: updated.scoreTwo,
-      teamsSnapshot: served.teamsSnapshot,
+      teams: served.teams,
     });
   }
 
   return Response.json({
     ...updated,
-    teamsSnapshot: served.teamsSnapshot,
-    paymentsSnapshot: served.paymentsSnapshot,
+    ...served,
     id: params.historyId, // ponytail: use original requested id so client can match state
     scoreSets: parseScoreSets(updated.scoreSets),
     scoringType: getScoringType(event.sport),
@@ -980,7 +984,7 @@ export const DELETE: APIRoute = async ({ params, request }) => {
       where: { id: params.historyId, eventId: params.id },
     });
     if (game && game.status === "played") {
-      const snap = await buildSnapshotForGame(params.id ?? "", game);
+      const snap = await historyRowForGame(params.id ?? "", game);
       entry = await prisma.gameHistory.create({ data: snap });
       deleteHistoryId = entry.id;
     }

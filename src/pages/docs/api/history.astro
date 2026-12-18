@@ -20,7 +20,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       "status": "played",
       "scoreOne": 3,
       "scoreTwo": 2,
-      "teamsSnapshot": "{\\"teamOne\\":[...],\\"teamTwo\\":[...]}",
+      "teams": [{ "team": "Team A", "players": [{ "name": "Alice", "order": 0 }] }],
+      "payments": [{ "playerName": "Alice", "amount": 5, "status": "paid" }],
       "createdAt": "2026-03-13T21:00:00.000Z"
     }
   ],
@@ -41,7 +42,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td><code>status</code></td><td>string</td><td><code>"played"</code> or <code>"cancelled"</code></td></tr>
       <tr><td><code>scoreOne</code></td><td>number | null</td><td>Team one score</td></tr>
       <tr><td><code>scoreTwo</code></td><td>number | null</td><td>Team two score</td></tr>
-      <tr><td><code>teamsSnapshot</code></td><td>string</td><td>JSON snapshot of team assignments at game time</td></tr>
+      <tr><td><code>teams</code></td><td>array | null</td><td>Team assignments at game time, from the Game's durable roll</td></tr>
+      <tr><td><code>payments</code></td><td>array | null</td><td>Per-player payment rows at game time</td></tr>
       <tr><td><code>mvp</code></td><td>object | null</td><td>Batched MVP summary for the game (<code>mvp</code>, <code>participants</code>, <code>isVotingOpen</code>, <code>hasVoted</code>, <code>totalVotes</code>, <code>eligibleVoters</code>). <code>null</code> for live <code>Game</code> rows. Included so the history page does not fetch MVP per card.</td></tr>
     </tbody>
   </table>
@@ -56,7 +58,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td><code>status</code></td><td>string</td><td>No</td><td><code>"played"</code> or <code>"cancelled"</code></td></tr>
       <tr><td><code>scoreOne</code></td><td>number | null</td><td>No</td><td>Team one score (null to clear)</td></tr>
       <tr><td><code>scoreTwo</code></td><td>number | null</td><td>No</td><td>Team two score (null to clear)</td></tr>
-      <tr><td><code>teamsSnapshot</code></td><td>object</td><td>No</td><td>Updated team assignments</td></tr>
+      <tr><td><code>teams</code></td><td>array</td><td>No</td><td>Updated team assignments (exactly two teams)</td></tr>
+      <tr><td><code>payments</code></td><td>array</td><td>No</td><td>Updated per-player payment rows</td></tr>
     </tbody>
   </table>
 

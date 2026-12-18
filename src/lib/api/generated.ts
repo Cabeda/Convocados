@@ -1058,7 +1058,7 @@ export interface ApiOperations {
       scoreOne?: number;
       scoreTwo?: number;
       scoreSets?: unknown;
-      teamsSnapshot: unknown;
+      teams: unknown;
     };
   };
   "GET /api/events/{id}/history/{historyId}": {
@@ -1078,8 +1078,8 @@ export interface ApiOperations {
       scoreSets?: unknown;
       status?: "played" | "cancelled" | "upcoming";
       isFriendly?: boolean;
-      teamsSnapshot?: unknown;
-      paymentsSnapshot?: unknown;
+      teams?: unknown;
+      payments?: unknown;
       costTotalAmount?: number;
       costCurrency?: string;
     };

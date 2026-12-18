@@ -24,7 +24,7 @@ const baseEntry: HistoryCardFullEntry = {
   scoreTwo: 5,
   teamOneName: "Ninjas",
   teamTwoName: "Gunas",
-  teamsSnapshot: JSON.stringify([
+  teams: [
     {
       team: "Ninjas",
       players: [
@@ -39,13 +39,13 @@ const baseEntry: HistoryCardFullEntry = {
         { name: "TF", order: 1 },
       ],
     },
-  ]),
-  paymentsSnapshot: JSON.stringify([
+  ],
+  payments: [
     { playerName: "João Fernandes", amount: 5, status: "paid" },
     { playerName: "Rodrigo Stange", amount: 5, status: "pending" },
     { playerName: "Gonçalo", amount: 5, status: "paid" },
     { playerName: "TF", amount: 5, status: "paid" },
-  ]),
+  ],
   source: "live",
   eloProcessed: true,
   isFriendly: false,
@@ -1036,7 +1036,7 @@ describe("HistoryCardFull — team swap", () => {
       const patchCall = calls.find(([u, i]) => u.includes("/history/h-1") && (i?.method ?? "GET") === "PATCH");
       expect(patchCall).toBeDefined();
       const body = JSON.parse(patchCall![1].body as string);
-      const snapshot = body.teamsSnapshot as Array<{ team: string; players: { name: string }[] }>;
+      const snapshot = body.teams as Array<{ team: string; players: { name: string }[] }>;
       const ninjas = snapshot.find((tm) => tm.team === "Ninjas")!;
       const gunas = snapshot.find((tm) => tm.team === "Gunas")!;
       expect(ninjas.players.map((p) => p.name)).not.toContain("João Fernandes");

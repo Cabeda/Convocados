@@ -14,15 +14,9 @@ import { HistoryCardFull, type HistoryCardFullEntry } from "./HistoryCardFull";
 import { MatchEventsTimeline, type MatchEventDraft, type MatchEventSummary } from "./MatchEventsTimeline";
 import { deriveEventPermissions } from "~/lib/eventView";
 
-/** Parse `teamsSnapshot` into the two sides with their player names. */
-function parseTeams(snapshot: string | null | undefined): { name: string; players: string[] }[] {
-  if (!snapshot) return [];
-  try {
-    const parsed = JSON.parse(snapshot) as { team: string; players: { name: string }[] }[];
-    return parsed.map((t) => ({ name: t.team, players: (t.players ?? []).map((p) => p.name) }));
-  } catch {
-    return [];
-  }
+/** Map the parsed history wire teams into the timeline's two-side shape. */
+function timelineTeams(teams: { team: string; players: { name: string }[] }[] | null | undefined): { name: string; players: string[] }[] {
+  return (teams ?? []).map((t) => ({ name: t.team, players: (t.players ?? []).map((p) => p.name) }));
 }
 
 export default function GameDetailPage({ eventId, historyId }: { eventId: string; historyId: string }) {
@@ -225,7 +219,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
 
             <MatchEventsTimeline
               events={matchEvents}
-              teams={parseTeams(entry.teamsSnapshot)}
+              teams={timelineTeams(entry.teams)}
               canEdit={canEditEvents}
               saving={matchEventsSaving}
               onAdd={canEditEvents ? handleAddGoal : undefined}

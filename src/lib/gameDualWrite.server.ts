@@ -2,13 +2,13 @@ import { prisma } from "~/lib/db.server";
 
 type Db = Pick<typeof prisma, "game" | "gameHistory" | "gameParticipant" | "eventPlayer" | "gamePayment">;
 
-type SnapshotTeam = {
+export type SnapshotTeam = {
   team?: string;
   formation?: string | null;
   players?: { name?: string; order?: number; slot?: number | null }[];
 };
 
-type SnapshotPayment = {
+export type SnapshotPayment = {
   playerName?: string;
   amount?: number;
   status?: string;
@@ -71,6 +71,33 @@ export async function applyTeamsSnapshotToGame(
 ): Promise<void> {
   const teams = parseSnapshot<SnapshotTeam[]>(rawSnapshot);
   if (!teams?.length) return;
+  await applyTeamsToGame(game, teams, db);
+
+  const teamOne = teams[0];
+  const teamTwo = teams[1];
+  if (teamOne?.team || teamTwo?.team) {
+    await db.gameHistory.updateMany({
+      where: { eventId: game.eventId, dateTime: game.dateTime },
+      data: {
+        teamsSnapshot: rawSnapshot ?? undefined,
+        ...(teamOne?.team ? { teamOneName: teamOne.team } : {}),
+        ...(teamTwo?.team ? { teamTwoName: teamTwo.team } : {}),
+      },
+    });
+  }
+}
+
+/**
+ * Write parsed teams onto a Game's durable roll — team names, formations and
+ * GameParticipant team/slot/order. Never touches a GameHistory blob: history
+ * routes use this so a teams edit leaves the frozen row unchanged.
+ */
+export async function applyTeamsToGame(
+  game: { id: string; eventId: string; dateTime: Date },
+  teams: SnapshotTeam[],
+  db: Db = prisma,
+): Promise<void> {
+  if (!teams.length) return;
 
   const teamOne = teams[0];
   const teamTwo = teams[1];
@@ -130,17 +157,6 @@ export async function applyTeamsSnapshotToGame(
     },
     data: { team: null, slot: null },
   });
-
-  if (teamOne?.team || teamTwo?.team) {
-    await db.gameHistory.updateMany({
-      where: { eventId: game.eventId, dateTime: game.dateTime },
-      data: {
-        teamsSnapshot: rawSnapshot ?? undefined,
-        ...(teamOne?.team ? { teamOneName: teamOne.team } : {}),
-        ...(teamTwo?.team ? { teamTwoName: teamTwo.team } : {}),
-      },
-    });
-  }
 }
 
 /**
@@ -180,6 +196,20 @@ export async function mirrorPaymentsSnapshotToGame(
 ): Promise<void> {
   const payments = parseSnapshot<SnapshotPayment[]>(rawSnapshot);
   if (!payments?.length) return;
+  await applyPaymentsToGame(game, payments, eventId, db);
+}
+
+/**
+ * Write parsed payments onto a Game's GamePayment roll. This is the only write
+ * path history PATCH uses — it never goes through a frozen blob.
+ */
+export async function applyPaymentsToGame(
+  game: { id: string; paymentMode?: string | null },
+  payments: SnapshotPayment[],
+  eventId: string,
+  db: Db = prisma,
+): Promise<void> {
+  if (!payments.length) return;
   if (game.paymentMode === "untracked") return;
 
   for (const entry of payments) {

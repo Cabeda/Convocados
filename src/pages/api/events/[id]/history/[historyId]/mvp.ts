@@ -86,7 +86,6 @@ export const GET: APIRoute = async ({ params, request }) => {
     gameId: await settledGameId(event, history),
     historyId: history.id,
     dateTime: history.dateTime,
-    teamsSnapshot: history.teamsSnapshot,
   });
   const ballotNames = roster.playedNames;
   // Raw-key tally as the fallback if ballot resolution itself fails: the

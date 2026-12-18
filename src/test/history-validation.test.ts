@@ -93,7 +93,7 @@ describe("POST /api/events/[id]/history — validation", () => {
     }));
     expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.error).toContain("Invalid teamsSnapshot");
+    expect(body.error).toContain("Invalid teams");
   });
 
   it("creates history entry with valid data", async () => {

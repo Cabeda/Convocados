@@ -1735,7 +1735,7 @@ export const openApiSpec = {
         parameters: [eventIdParam],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { dateTime: { type: "string" }, teamOneName: { type: "string" }, teamTwoName: { type: "string" }, scoreOne: { type: "integer" }, scoreTwo: { type: "integer" }, scoreSets: {}, teamsSnapshot: {} }, required: ["dateTime", "teamOneName", "teamTwoName", "teamsSnapshot"] } } },
+          content: { "application/json": { schema: { type: "object", properties: { dateTime: { type: "string" }, teamOneName: { type: "string" }, teamTwoName: { type: "string" }, scoreOne: { type: "integer" }, scoreTwo: { type: "integer" }, scoreSets: {}, teams: {} }, required: ["dateTime", "teamOneName", "teamTwoName", "teams"] } } },
         },
         responses: { "201": { description: "Historical game created" }, ...errorResponses },
       },
@@ -1753,7 +1753,7 @@ export const openApiSpec = {
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
         requestBody: {
           required: true,
-          content: { "application/json": { schema: { type: "object", properties: { scoreOne: {}, scoreTwo: {}, scoreSets: {}, status: { type: "string", enum: ["played", "cancelled", "upcoming"] }, isFriendly: { type: "boolean" }, teamsSnapshot: {}, paymentsSnapshot: {}, costTotalAmount: { type: "number" }, costCurrency: { type: "string" } } } } },
+          content: { "application/json": { schema: { type: "object", properties: { scoreOne: {}, scoreTwo: {}, scoreSets: {}, status: { type: "string", enum: ["played", "cancelled", "upcoming"] }, isFriendly: { type: "boolean" }, teams: {}, payments: {}, costTotalAmount: { type: "number" }, costCurrency: { type: "string" } } } } },
         },
         responses: { "200": { description: "History entry updated" }, ...errorResponses },
       },

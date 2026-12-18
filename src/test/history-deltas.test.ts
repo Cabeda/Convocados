@@ -18,17 +18,17 @@ describe("computeHistoryDeltas", () => {
     const history = [
       {
         id: "g1", status: "played", scoreOne: 11, scoreTwo: 5,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        legacyTeamsRaw: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-01T19:00:00Z"), isFriendly: false,
       },
       {
         id: "friendly", status: "played", scoreOne: 11, scoreTwo: 0,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        legacyTeamsRaw: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-08T19:00:00Z"), isFriendly: true,
       },
       {
         id: "g2", status: "played", scoreOne: 3, scoreTwo: 11,
-        teamsSnapshot: teams(["Ana", "Cy"], ["Bob", "Di"]),
+        legacyTeamsRaw: teams(["Ana", "Cy"], ["Bob", "Di"]),
         dateTime: new Date("2026-01-15T19:00:00Z"), isFriendly: false,
       },
     ];
@@ -65,7 +65,7 @@ describe("computeHistoryDeltas", () => {
     const history = [
       {
         id: "g1", status: "played", scoreOne: 11, scoreTwo: 5,
-        teamsSnapshot: teams(["Ana", "Bob"], ["Cy", "Di"]),
+        legacyTeamsRaw: teams(["Ana", "Bob"], ["Cy", "Di"]),
         dateTime: new Date("2026-01-01T19:00:00Z"), isFriendly: false,
       },
     ];

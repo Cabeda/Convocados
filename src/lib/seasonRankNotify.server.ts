@@ -32,7 +32,9 @@ export interface RankNotifyGame {
   isFriendly: boolean;
   scoreOne: number | null;
   scoreTwo: number | null;
-  teamsSnapshot: string | null;
+  teamsSnapshot?: string | null;
+  /** Parsed wire teams, preferred over the frozen blob when supplied. */
+  teams?: Array<{ players?: Array<{ name?: string }> }> | null;
 }
 
 const SUPPORTED_LOCALES = new Set<string>(Object.keys(translations));
@@ -41,7 +43,7 @@ function toLocale(value: string | null | undefined): Locale {
   return value && SUPPORTED_LOCALES.has(value) ? (value as Locale) : "en";
 }
 
-function parsePlayerNames(value: string | null): string[] {
+function parsePlayerNames(value: string | null | undefined): string[] {
   if (!value) return [];
   try {
     const teams = JSON.parse(value) as Array<{ players?: Array<{ name?: string }> }>;
@@ -67,7 +69,9 @@ export async function notifySeasonRankChanges(eventId: string, game: RankNotifyG
     if (game.status !== "played" || game.isFriendly) return;
     if (game.scoreOne === null || game.scoreTwo === null) return;
 
-    const names = parsePlayerNames(game.teamsSnapshot);
+    const names = game.teams
+      ? [...new Set(game.teams.flatMap((team) => (team.players ?? []).map((p) => p.name).filter((name): name is string => !!name)))]
+      : parsePlayerNames(game.teamsSnapshot);
     if (names.length === 0) return;
 
     const players = await prisma.eventPlayer.findMany({

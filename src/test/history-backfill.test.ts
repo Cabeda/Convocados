@@ -635,7 +635,13 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const gh = await prisma.gameHistory.findFirst({ where: { eventId: event.id, dateTime: dt } });
     expect(gh).toBeTruthy();
-    expect(gh!.teamsSnapshot).not.toBeNull();
+    // First save materialises the draw onto the Game's durable roll, not a blob.
+    expect(gh!.teamsSnapshot).toBeNull();
+    const participants = await prisma.gameParticipant.findMany({
+      where: { gameId: game.id },
+      include: { eventPlayer: true },
+    });
+    expect(participants.map((p) => p.eventPlayer.name).sort()).toEqual(["Alice", "Bob"]);
   });
 
   it("PATCH on a played live Game id captures the EventCost payments snapshot", async () => {
@@ -669,7 +675,10 @@ describe("Played live Game resolves to editable GameHistory (regression)", () =>
 
     const gh = await prisma.gameHistory.findFirst({ where: { eventId: event.id, dateTime: dt } });
     expect(gh).toBeTruthy();
-    expect(gh!.paymentsSnapshot).not.toBeNull();
+    // The EventCost payments are no longer copied into the history blob; the
+    // durable GamePayment roll is the only source for a played Game.
+    expect(gh!.paymentsSnapshot).toBeNull();
+    expect((await res.json()).payments).toBeNull();
   });
 
   it("DELETE on a played live Game id removes the derived history but keeps the Game played", async () => {

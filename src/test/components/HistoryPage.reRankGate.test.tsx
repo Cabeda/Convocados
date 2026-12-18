@@ -20,10 +20,10 @@ vi.mock("~/lib/auth.client", () => ({
 // /ratings load left an empty list read as "0 games" for every row and the
 // destructive reset copy appeared for veterans. This asserts the page-level path.
 
-const veteranTeam = JSON.stringify([
+const veteranTeam = [
   { team: "Ninjas", players: [{ name: "Veteran", order: 0 }] },
   { team: "Gunas", players: [{ name: "One Game", order: 0 }] },
-]);
+];
 
 const eventPayload = {
   id: "evt-1",
@@ -48,8 +48,8 @@ const entry = {
   scoreTwo: 5,
   teamOneName: "Ninjas",
   teamTwoName: "Gunas",
-  teamsSnapshot: veteranTeam,
-  paymentsSnapshot: null,
+  teams: veteranTeam,
+  payments: null,
   source: "live",
   eloProcessed: true,
   isFriendly: false,
