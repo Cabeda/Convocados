@@ -59,6 +59,7 @@ const {
   mergePrompt = false,
 } = Astro.props;
 import MergeDiscoveryPrompt from "../components/MergeDiscoveryPrompt";
+import { themeModeInitScript } from "../lib/themeMode";
 ---
 
 <!doctype html>
@@ -66,6 +67,13 @@ import MergeDiscoveryPrompt from "../components/MergeDiscoveryPrompt";
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {/*
+      Safari Adaptive Dark Mode: declaring both schemes opts the document out of
+      forced recolouring. The inline script applies the resolved saved/OS choice
+      to <html> before first paint, so browser-rendered controls match MUI.
+    */}
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline set:html={themeModeInitScript()}></script>
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
     {canonical && <link rel="canonical" href={canonical} />}
@@ -101,6 +109,8 @@ import MergeDiscoveryPrompt from "../components/MergeDiscoveryPrompt";
       html, body { background-color: #111412; }
       main:focus { outline: none; }
       body { color: #e6e6e6; margin: 0; }
+      /* A saved Light choice paints the light shell before hydration instead of flashing dark. */
+      html[data-theme="light"], html[data-theme="light"] body { background-color: #f8faf6; color: #111412; }
       /* ponytail: cross-document view transitions (browser-native, CSS-only).
          Works with client:only islands because navigation is a full page load.
          The browser captures a screenshot of the old page and crossfades to the
