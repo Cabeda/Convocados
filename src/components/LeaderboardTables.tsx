@@ -294,12 +294,15 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
   const [tab, setTab] = useState(0);
   if (loading && !data) return <Paper variant="outlined" sx={{ p: 3, borderRadius: 3 }}><Typography color="text.secondary">{t("loading")}</Typography></Paper>;
   if (!data) return null;
-  if (data.hidden) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
+  // An opted-in Season keeps its Crew table when the Event hides competitive
+  // detail; only an Event-wide scope is fully hidden.
+  const hiddenSeason = data.hidden === true && data.scope.type === "season";
+  if (data.hidden && !hiddenSeason) return <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Alert severity="info">{t("leaderboardHidden")}</Alert></Paper>;
 
   const scopeLabel = data.scope.type === "season" ? data.scope.name ?? t("season") : t("allGames");
   const availableSeasonOptions = seasonOptions.filter((season) => season.status !== "cancelled");
-  const bothTabs = showPlayers && showCrews;
-  const playerTabActive = showPlayers && (!bothTabs || tab === 0);
+  const bothTabs = showPlayers && showCrews && !hiddenSeason;
+  const playerTabActive = showPlayers && !hiddenSeason && (!bothTabs || tab === 0);
   const crewTabActive = showCrews && (!bothTabs || tab === 1);
   return (
     <Stack spacing={2}>
@@ -324,6 +327,8 @@ export function LeaderboardTables({ data, loading, selectedScopeId, seasonOption
           )}
         </Stack>
       </Paper>
+
+      {hiddenSeason && <Alert severity="info">{t("leaderboardDetailsHidden")}</Alert>}
 
       {data.gamesCount === 0 ? (
         <Alert severity="info">{t("leaderboardNoGames")}</Alert>

@@ -153,9 +153,39 @@ describe("LeaderboardTables", () => {
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
-  it("explains when competitive data is hidden", () => {
-    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+  it("explains when competitive data is hidden for an Event-wide scope", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, scope: { ...data.scope, type: "event", seasonId: null, name: null } }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
+  });
+
+  it("still renders the opted-in Season's Crew standings when player detail is hidden", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showPlayers={false} />);
+    expect(screen.getByText("Player details and per-game stats are hidden for this event.")).toBeInTheDocument();
+    expect(screen.queryByText("Competitive standings are hidden for this event.")).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByText("Red")).toBeInTheDocument();
+  });
+
+  it("keeps the Players tab hidden on the history surface when a Season's detail is hidden", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the detail-hidden note on a Season with no completed games", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, gamesCount: 0, crews: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByText("Player details and per-game stats are hidden for this event.")).toBeInTheDocument();
+    expect(screen.getByText("No completed competitive games in this scope.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
+  });
+
+  it("never shows the detail-hidden note for a fully hidden Event-wide scope", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, scope: { ...data.scope, type: "event", seasonId: null, name: null } }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryByText("Player details and per-game stats are hidden for this event.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
   });
 
   it("does not offer cancelled Seasons as a leaderboard scope", () => {

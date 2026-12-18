@@ -173,6 +173,7 @@ const fr: TranslationKeys = {
   leaderboardNoCrews: "Aucun classement d'équipe pour cette période.",
   leaderboardNoGames: "Aucun match compétitif terminé pour cette période.",
   leaderboardHidden: "Le classement compétitif est masqué pour cet événement.",
+  leaderboardDetailsHidden: "Les détails des joueurs et les statistiques par match sont masqués pour cet événement.",
   leaderboardScope: "Compétition",
   seasonRankTitle: "Classement de la Saison",
   seasonRankSubtitle: "Les matchs amicaux ne comptent pas · {n} matchs comptés · victoire 3 RP, nul 1, défaite 0",

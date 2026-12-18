@@ -187,6 +187,7 @@ const pt: TranslationKeys = {
   leaderboardNoCrews: "Não há classificação de equipas neste âmbito.",
   leaderboardNoGames: "Não há jogos competitivos concluídos neste âmbito.",
   leaderboardHidden: "As classificações competitivas estão escondidas para este evento.",
+  leaderboardDetailsHidden: "Os detalhes dos jogadores e as estatísticas por jogo estão escondidos para este evento.",
   leaderboardScope: "Competição",
   seasonRankTitle: "Classificação da Época",
   seasonRankSubtitle: "Jogos amigáveis não contam · {n} jogos válidos · vitória 3 RP, empate 1, derrota 0",
