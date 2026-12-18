@@ -1538,6 +1538,32 @@ export function settlementPaymentsSnapshot(settlement: CurrentGameSettlement | n
   );
 }
 
+/** The `payments` row the history GET endpoints serve, from the durable GamePayment settlement. */
+export interface ServedPayment {
+  playerName: string;
+  amount: number;
+  status: "paid" | "pending";
+  method?: string | null;
+}
+
+/**
+ * Parse the *served* payments snapshot into the history GET array. `null` is
+ * preserved: it is the finance gate's "no answer" (or no settlement), exactly
+ * as a null snapshot is served today — never an empty list that would imply
+ * the caller may read an empty ledger. A served snapshot parses to the rows
+ * `GamePayment` projected, so the array and the legacy snapshot agree.
+ */
+export function paymentsFromServedSnapshot(snapshot: string | null): ServedPayment[] | null {
+  if (snapshot === null) return null;
+  try {
+    const parsed = JSON.parse(snapshot) as ServedPayment[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((row) => !!row && typeof row.playerName === "string");
+  } catch {
+    return [];
+  }
+}
+
 /** Payment config + rows for any single game (current, played, or untracked). */
 export async function getGameSettlement(eventId: string, gameId: string): Promise<CurrentGameSettlement | null> {
   const game = await prisma.game.findUnique({

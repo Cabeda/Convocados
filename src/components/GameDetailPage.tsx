@@ -72,7 +72,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
       return;
     }
     const ev = evBody as EventData;
-    const detail = entryBody as HistoryCardFullEntry;
+    const detail = entryBody as unknown as HistoryCardFullEntry;
     setTitle(ev.title);
     setOwnerId(ev.ownerId ?? null);
     setIsAdmin(!!ev.isAdmin);
@@ -131,7 +131,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
   const reloadEntry = useCallback(async () => {
     const updated = (await apiRequest("GET /api/events/{id}/history/{historyId}", {
       params: { id: eventId, historyId },
-    }).catch(() => null)) as HistoryCardFullEntry | null;
+    }).catch(() => null)) as unknown as HistoryCardFullEntry | null;
     if (updated) setEntry(updated);
   }, [eventId, historyId]);
 
@@ -225,7 +225,7 @@ export default function GameDetailPage({ eventId, historyId }: { eventId: string
 
             <MatchEventsTimeline
               events={matchEvents}
-              teams={parseTeams(entry.teamsSnapshot)}
+              teams={entry.teams ?? parseTeams(entry.teamsSnapshot)}
               canEdit={canEditEvents}
               saving={matchEventsSaving}
               onAdd={canEditEvents ? handleAddGoal : undefined}

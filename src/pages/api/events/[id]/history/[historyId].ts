@@ -19,13 +19,13 @@ import { createLogger } from "../../../../../lib/logger.server";
 import { isSettledGameParticipant, settledGameId, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
 import { isLinkedOnLiveRoster } from "../../../../../lib/viewerIdentity.server";
 import { withKeyedLock } from "../../../../../lib/keyedLock";
-import { getGameSettlement, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
+import { getGameSettlement, paymentsFromServedSnapshot, settlementPaymentsSnapshot, syncGamePaymentsTx } from "../../../../../lib/settlement.server";
 import { perPlayerShare } from "../../../../../lib/gameCost";
 import { postLedgerEntry } from "../../../../../lib/ledger.server";
 import { notifySeasonRankChanges } from "../../../../../lib/seasonRankNotify.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { isGameEnded } from "../../../../../lib/gameStatus";
-import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { loadReplayLineup, servedTeamsSnapshot, servedTeamsSnapshots, teamsFromServedSnapshot } from "../../../../../lib/gameRoster.server";
 import { applyTeamsSnapshotToGame, mirrorPaymentsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 
 const log = createLogger("history-patch");
@@ -231,6 +231,11 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: gh.teamTwoName,
       teamsSnapshot,
       paymentsSnapshot,
+      // Read side of #2353: the arrays are built from the same durable Game
+      // projection as the snapshots above, so this entry answers identically
+      // whether its source Game is live or backfilled (source="historical").
+      teams: teamsFromServedSnapshot(teamsSnapshot),
+      payments: paymentsFromServedSnapshot(paymentsSnapshot),
       paymentConfig,
       createdAt: gh.createdAt.toISOString(),
       source: gh.source,
@@ -286,6 +291,10 @@ export const GET: APIRoute = async ({ params, request }) => {
       teamTwoName: game.teamTwoName ?? event.teamTwoName ?? "Team 2",
       teamsSnapshot,
       paymentsSnapshot,
+      // Same shape as the GameHistory branch above: a played live Game and a
+      // backfilled historical Game reach the client as the same arrays.
+      teams: teamsFromServedSnapshot(teamsSnapshot),
+      payments: paymentsFromServedSnapshot(paymentsSnapshot),
       paymentConfig,
       createdAt: game.createdAt.toISOString(),
       source: "live",

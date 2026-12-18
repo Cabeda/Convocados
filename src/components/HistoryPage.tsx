@@ -372,7 +372,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     ]);
     if (!evBody) { setNotFound(true); setLoading(false); return; }
     const ev = evBody as EventData;
-    const hist = histBody as { data: HistoryEntry[]; nextCursor: string | null; hasMore: boolean };
+    const hist = histBody as unknown as { data: HistoryEntry[]; nextCursor: string | null; hasMore: boolean };
     setTitle(ev.title);
     setTeamOneName(ev.teamOneName ?? "Team A");
     setTeamTwoName(ev.teamTwoName ?? "Team B");
@@ -429,7 +429,7 @@ export default function HistoryPage({ eventId }: { eventId: string }) {
     const page = (await apiRequest("GET /api/events/{id}/history", {
       params: { id: eventId },
       query: { cursor: nextCursor },
-    })) as { data: HistoryEntry[]; nextCursor: string | null; hasMore: boolean };
+    })) as unknown as { data: HistoryEntry[]; nextCursor: string | null; hasMore: boolean };
     setHistory((prev) => [...prev, ...page.data]);
     setNextCursor(page.nextCursor);
     setHasMore(page.hasMore);

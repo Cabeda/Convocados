@@ -535,6 +535,41 @@ export async function servedTeamsSnapshot(
   return map.get("occurrence") ?? null;
 }
 
+/** The `teams` array the history GET endpoints serve: names in team/slot order. */
+export interface ServedTeam {
+  name: string;
+  players: string[];
+}
+
+/**
+ * Parse the *served* teams snapshot into the history GET array. The served
+ * snapshot is already Game-backed (durable `GameParticipant` rows) whenever a
+ * Game exists — the frozen copy only stands for a pre-Game occurrence — so
+ * parsing this one shared projection makes the array and the legacy snapshot
+ * the released clients read the same answer. That is what "renders identically
+ * before and after" means here.
+ */
+export function teamsFromServedSnapshot(snapshot: string | null): ServedTeam[] {
+  if (!snapshot) return [];
+  try {
+    const parsed = JSON.parse(snapshot) as Array<{ team?: string; players?: Array<{ name?: string }> }>;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((team) => {
+      const players = team?.players;
+      return {
+        name: typeof team?.team === "string" ? team.team : "",
+        players: Array.isArray(players)
+          ? players
+              .map((player) => (typeof player?.name === "string" ? player.name : null))
+              .filter((name): name is string => name !== null)
+          : [],
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 /** The two sides from durable participants; null when teams were not drawn. */
 function lineupFromGame(row: {
   teamOneName: string | null;

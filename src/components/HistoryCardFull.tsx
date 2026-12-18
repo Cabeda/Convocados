@@ -69,6 +69,9 @@ export interface HistoryCardFullEntry {
   teamTwoName: string;
   teamsSnapshot: string | null;
   paymentsSnapshot: string | null;
+  /** Durable teams/payments from the Game rows (GET). Blob-only PATCH/POST responses omit these. */
+  teams?: { name: string; players: string[] }[];
+  payments?: { playerName: string; amount: number; status: "paid" | "pending"; method?: string | null }[] | null;
   source: string;
   eloProcessed: boolean;
   isFriendly: boolean;
@@ -432,12 +435,27 @@ export function HistoryCardFull({
   const [savingTeams, setSavingTeams] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const teams: TeamSnapshot[] = entry.teamsSnapshot ? JSON.parse(entry.teamsSnapshot) : [];
+  // GET serves the durable arrays; PATCH/POST responses still carry only the
+  // legacy blobs (their writer stays dual-write until part 2), so fall back to
+  // parsing those. A served `null` payments stays empty — never un-gate a ledger
+  // by reading the blob behind it.
+  const teams: TeamSnapshot[] = entry.teams !== undefined
+    ? entry.teams.map((team) => ({
+        team: team.name,
+        players: team.players.map((name, order) => ({ name, order })),
+      }))
+    : entry.teamsSnapshot
+      ? JSON.parse(entry.teamsSnapshot)
+      : [];
   const [editableTeams, setEditableTeams] = useState<TeamSnapshot[]>(teams);
   const [newPlayerInputs, setNewPlayerInputs] = useState<Record<number, string>>({});
   const [teamsDirty, setTeamsDirty] = useState(false);
 
-  const payments: PaymentSnapshotEntry[] = entry.paymentsSnapshot ? JSON.parse(entry.paymentsSnapshot) : [];
+  const payments: PaymentSnapshotEntry[] = entry.payments !== undefined
+    ? (entry.payments ?? [])
+    : entry.paymentsSnapshot
+      ? JSON.parse(entry.paymentsSnapshot)
+      : [];
   const [editablePayments, setEditablePayments] = useState<PaymentSnapshotEntry[]>(payments);
   const date = new Date(entry.dateTime);
   const isCancelled = entry.status === "cancelled";

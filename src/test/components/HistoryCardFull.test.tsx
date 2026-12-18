@@ -316,6 +316,33 @@ describe("HistoryCardFull — Players stream", () => {
     expect(screen.getByText("TF")).toBeInTheDocument();
   });
 
+  it("renders from the Game-backed arrays even when the legacy snapshot is stale", () => {
+    renderCard({
+      teams: [
+        { name: "Ninjas", players: ["Alice", "Bob"] },
+        { name: "Gunas", players: ["Cara", "Dan"] },
+      ],
+      teamsSnapshot: JSON.stringify([
+        { team: "Ninjas", players: [{ name: "Stale", order: 0 }] },
+        { team: "Gunas", players: [{ name: "Ghost", order: 0 }] },
+      ]),
+      payments: [
+        { playerName: "Alice", amount: 5, status: "paid" },
+        { playerName: "Bob", amount: 5, status: "pending" },
+        { playerName: "Cara", amount: 5, status: "paid" },
+        { playerName: "Dan", amount: 5, status: "paid" },
+      ],
+      paymentsSnapshot: JSON.stringify([{ playerName: "Stale", amount: 99, status: "paid" }]),
+      eloUpdates: null,
+    });
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("Bob")).toBeInTheDocument();
+    expect(screen.getByText("Cara")).toBeInTheDocument();
+    expect(screen.getByText("Dan")).toBeInTheDocument();
+    expect(screen.queryByText("Stale")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ghost")).not.toBeInTheDocument();
+  });
+
   it("renders team names next to the score (no duplicate in players)", () => {
     renderCard();
     // Team names are in the score band only (single source of truth).

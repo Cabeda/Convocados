@@ -7,10 +7,10 @@ import { canReadEventFinances, resolveCompetitiveDataAccess } from "../../../../
 import { authenticateRequest } from "../../../../../lib/authenticate.server";
 import { rateLimitResponse } from "../../../../../lib/apiRateLimit.server";
 import { logEvent } from "../../../../../lib/eventLog.server";
-import { chargedParticipants, effectivePaymentRows, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
+import { chargedParticipants, effectivePaymentRows, paymentsFromServedSnapshot, projectGameSettlement, resolveGameLineups, settlementPaymentsSnapshot, type CurrentGameSettlement } from "../../../../../lib/settlement.server";
 import { buildMvpSummaries } from "../../../../../lib/mvp.server";
 import { settledGameEditorsByOccurrence, settledGameIdsByOccurrence } from "../../../../../lib/participants.server";
-import { occurrencePlayedNamesMap, servedTeamsSnapshots } from "../../../../../lib/gameRoster.server";
+import { occurrencePlayedNamesMap, servedTeamsSnapshots, teamsFromServedSnapshot } from "../../../../../lib/gameRoster.server";
 import { getScoringType, hasCompletedMatch, matchScoreFromSets, parseScalarScore, parseScoreSets, validateScoreSets, type SetScore } from "../../../../../lib/scoring";
 import { applyTeamsSnapshotToGame } from "../../../../../lib/gameDualWrite.server";
 import { computeSkillUpdates, type SkillPlayerInfo } from "../../../../../lib/skill";
@@ -342,9 +342,17 @@ export const GET: APIRoute = async ({ params, request }) => {
     // teamsSnapshot already comes from the current draw (teamResults), not the
     // frozen row this rule governs.
     const served = gameHistoryIds.has(entry.id) ? servedTeamsByHistoryId.get(entry.id) : undefined;
+    // An explicit null is a resolved empty Game roll: keep it, never fall back
+    // to the frozen blob (that would resurrect a purged/merged-away name).
+    const servedTeams = served !== undefined ? served : entry.teamsSnapshot;
     return {
       ...entry,
       ...(served !== undefined ? { teamsSnapshot: served } : {}),
+      // Read side of #2353: every card carries the arrays the detail GET
+      // serves, derived from the same served snapshot — not a merge of the
+      // legacy snapshot rows. The detail endpoint and the list answer alike.
+      teams: teamsFromServedSnapshot(servedTeams),
+      payments: paymentsFromServedSnapshot(entry.paymentsSnapshot),
       viewerCanEdit: allowedBySeam || passwordHeld || (editorMap?.get(entry.id) ?? false),
     };
   });

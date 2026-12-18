@@ -35,6 +35,41 @@ const errorResponses = {
   "404": { description: "Not found" },
 };
 
+/**
+ * The read side of the history migration: teams and payments are served as
+ * arrays built from the durable Game rows. `payments` is nullable because the
+ * finance gate (or an absent settlement) answers null, exactly as the legacy
+ * snapshot does. Declared once so the list and detail contracts cannot drift.
+ */
+const historyArraysResponseSchema = {
+  type: "object",
+  properties: {
+    teams: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          players: { type: "array", items: { type: "string" } },
+        },
+        required: ["name", "players"],
+      },
+    },
+    payments: {
+      type: ["array", "null"],
+      items: {
+        type: "object",
+        properties: {
+          playerName: { type: "string" },
+          amount: { type: "number" },
+          status: { type: "string", enum: ["paid", "pending"] },
+        },
+        required: ["playerName", "amount", "status"],
+      },
+    },
+  },
+};
+
 /** Every stored preference toggle; the read and write contracts share the list. */
 const notificationPreferenceToggleNames = [
   "emailEnabled",
@@ -1733,7 +1768,7 @@ export const openApiSpec = {
         summary: "Get game history for an event",
         tags: ["History"],
         parameters: [eventIdParam, { name: "cursor", in: "query", required: false, schema: { type: "string" } }],
-        responses: { "200": { description: "Game history entries; each carries viewerCanEdit, the viewer's right to edit it" } },
+        responses: { "200": { description: "Game history entries; each carries viewerCanEdit and Game-backed teams/payments arrays", content: { "application/json": { schema: historyArraysResponseSchema } } } },
       },
       post: {
         summary: "Add a historical (backfilled) game to an event",
@@ -1751,7 +1786,7 @@ export const openApiSpec = {
         summary: "Get a single history entry",
         tags: ["History"],
         parameters: [eventIdParam, { name: "historyId", in: "path", required: true, schema: { type: "string" } }],
-        responses: { "200": { description: "History entry with viewerCanEdit, the viewer's right to edit it" }, ...errorResponses },
+        responses: { "200": { description: "History entry with viewerCanEdit and Game-backed teams/payments arrays", content: { "application/json": { schema: historyArraysResponseSchema } } }, ...errorResponses },
       },
       patch: {
         summary: "Update a history entry (score, status)",
