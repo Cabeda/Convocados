@@ -869,6 +869,8 @@
     <string name="story_collect_next_game">Next game: %1$s</string>
     <string name="story_collect_choose">Choose who</string>
     <string name="story_collect_change">Change</string>
+    <string name="story_collect_choose_title">Choose who collects</string>
+    <string name="story_collect_choose_label">Who collects?</string>
     <string name="story_collect_needs_details">Add how people should pay you — otherwise the reminder has no link</string>
     <string name="story_collect_no_details">%1$s hasn\'t said how to pay yet</string>
     <string name="story_collect_done_claim">You\'re collecting for the next game</string>

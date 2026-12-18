@@ -850,6 +850,8 @@
     <string name="story_collect_next_game">Próximo partido: %1$s</string>
     <string name="story_collect_choose">Elegir quién</string>
     <string name="story_collect_change">Cambiar</string>
+    <string name="story_collect_choose_title">Elegir quién recoge</string>
+    <string name="story_collect_choose_label">¿Quién recoge?</string>
     <string name="story_collect_needs_details">Añade cómo deben pagarte — si no, el aviso no lleva enlace</string>
     <string name="story_collect_no_details">%1$s todavía no ha dicho cómo pagar</string>
     <string name="story_collect_done_claim">Estás cobrando el próximo partido</string>
