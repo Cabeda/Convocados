@@ -129,7 +129,8 @@ interface TeamSnapshot {
 interface PaymentSnapshotEntry {
   playerName: string;
   amount: number;
-  status: "paid" | "pending";
+  /** The stored status: "paid" | "pending" | "sent" (legacy snapshots can carry any string). */
+  status: string;
   method?: string | null;
 }
 
@@ -820,7 +821,6 @@ export function HistoryCardFull({
       return;
     }
 
-    const order: Array<"paid" | "pending"> = ["pending", "paid"];
     const list = canEditPayments ? editablePayments : payments;
     const idx = list.findIndex((p) => p.playerName.toLowerCase() === playerName.toLowerCase());
     if (idx < 0) return;
@@ -831,7 +831,8 @@ export function HistoryCardFull({
     setEditablePayments((prev) => {
       nextSnapshot = prev.map((p, i) => {
         if (i !== idx) return p;
-        const next = order[(order.indexOf(p.status) + 1) % order.length];
+        // "sent" and any legacy value toggle to paid, like "pending" does.
+        const next = p.status === "paid" ? "pending" : "paid";
         return { ...p, status: next };
       });
       return nextSnapshot;
