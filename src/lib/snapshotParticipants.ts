@@ -150,7 +150,7 @@ export function canonicalSnapshotName(
   if (exact) return exact;
   const needle = normalizeName(snapshotName);
   const normalized = rosterNames.filter((name) => normalizeName(name) === needle);
-  return normalized.length === 1 ? normalized[0] : snapshotName;
+  return normalized.length === 1 ? normalized[0] : trimmed;
 }
 
 export interface BallotRow {
