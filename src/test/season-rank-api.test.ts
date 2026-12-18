@@ -179,6 +179,24 @@ describe("GET /api/events/:id/seasons/:seasonId/rank", () => {
     });
   });
 
+  it("keeps RP, Tier and Place visible with showCompetitiveData off for a non-owner reader", async () => {
+    const event = await seedEvent();
+    await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+    const viewer = await prisma.user.create({ data: { id: "u-viewer", name: "Viewer", email: "v@test" } });
+    const player = { name: "Ana", hidden: 6, display: 6, tier: 2, tierName: "Gold", games: 2, provisional: false, seeded: true, place: 1, decidedBy: "rp" };
+
+    mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });
+    mockAuthorize.mockResolvedValue({ allowed: true });
+    mockGetSession.mockResolvedValue({ user: { id: viewer.id } });
+    mockGetSeasonRankPayload.mockResolvedValue({ seasonId: "s", players: [player], edges: [0, 2, 5, 8, 11, 14], expectedGames: 8, maxPoints: 24, anchor: 0, gamesCount: 2, enabled: true });
+
+    const res = await getRank(context({ id: event.id, seasonId: "s" }, "GET"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ players: [player], gamesCount: 2 });
+    // The rank route stays deliberately ungated: no competitive-data gate runs.
+    expect(mockCheckOwnership).not.toHaveBeenCalled();
+  });
+
   it("404s when the Season has no Rank payload", async () => {
     const event = await seedEvent();
     mockGetSeasonForEvent.mockResolvedValue({ id: "s", eventId: event.id });

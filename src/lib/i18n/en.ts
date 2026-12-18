@@ -186,6 +186,7 @@ const en = {
   leaderboardNoCrews: "No Crew standings are available for this scope.",
   leaderboardNoGames: "No completed competitive games in this scope.",
   leaderboardHidden: "Competitive standings are hidden for this event.",
+  leaderboardDetailsHidden: "Player details and per-game stats are hidden for this event.",
   leaderboardScope: "Competition",
   seasonRankTitle: "Season Rank",
   seasonRankSubtitle: "Friendly games don't count · {n} qualifying games · win 3 RP, draw 1, loss 0",

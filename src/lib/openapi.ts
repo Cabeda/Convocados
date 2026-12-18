@@ -405,7 +405,10 @@ export const openApiSpec = {
           "Players come in official order (Place ascending, then name); rows level on every ranking criterion " +
           "share one Place. Tier cut-offs (`edges`) are fixed shares of `maxPoints` = 3 x `expectedGames`. " +
           "`hidden`, `provisional`, `seeded` and `anchor` are kept for old clients: `hidden` equals `display`, " +
-          "`provisional` is always false, `seeded` always true, `anchor` always 0.",
+          "`provisional` is always false, `seeded` always true, `anchor` always 0. " +
+          "Rank Points, Tier and Place are the opted-in Season's public standings and stay visible to every reader " +
+          "with Event access even when the Event sets `showCompetitiveData = false`; individual statistics and " +
+          "per-game results live on the gated `/history/leaderboard` route.",
         tags: ["Seasons"],
         parameters: [eventIdParam, seasonIdParam],
         responses: {
@@ -464,8 +467,11 @@ export const openApiSpec = {
           "Players are ordered by RP, then fewer games played, goal difference, goals for and wins; `rank` is the " +
           "shared Place. `goalsFor`, `goalsAgainst` and `goalDifference` are TEAM goals while the player was on the " +
           "pitch. `goals`, `assists` and `mvp` are the player's own season-scoped numbers (0 when none are recorded) " +
-          "and never affect the order. `games` lists every counted game with the RP it paid. Hidden (`hidden: true`, " +
-          "empty lists) from non-admins when the event hides competitive data.",
+          "and never affect the order. `games` lists every counted game with the RP it paid. When the event hides " +
+          "competitive data, an Event-wide scope is fully hidden (`hidden: true`, empty lists) from non-admins; a " +
+          "scoped Season keeps its real Crew standings, scope and games count with `hidden: true` and empty " +
+          "`players`, so opted-in standings stay visible (Rank Points, Tier and Place come from the ungated " +
+          "`/rank` route).",
         tags: ["Seasons"],
         parameters: [
           eventIdParam,
