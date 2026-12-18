@@ -7,6 +7,8 @@ import { PUT as updatePayments } from "~/pages/api/events/[id]/payments";
 import { PUT as updateTitle } from "~/pages/api/events/[id]/title";
 import { PUT as updateDateTime } from "~/pages/api/events/[id]/datetime";
 import { DELETE as deleteHistory } from "~/pages/api/events/[id]/history/[historyId]";
+import { POST as addMatchEvent } from "~/pages/api/events/[id]/history/[historyId]/match-events";
+import { DELETE as deleteMatchEvent } from "~/pages/api/events/[id]/history/[historyId]/match-events/[matchEventId]";
 import { POST as knowVote } from "~/pages/api/events/[id]/know-player/index";
 import { POST as knowDismiss } from "~/pages/api/events/[id]/know-player/dismiss";
 
@@ -230,6 +232,41 @@ describe("event mutation scope enforcement", () => {
 
     expect((await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).title).toBe("Scope Event");
     expect(await prisma.gameHistory.findUnique({ where: { id: history.id } })).not.toBeNull();
+  });
+
+  it("refuses goal POST and DELETE with a read:events token", async () => {
+    const event = await seedEvent(ownerId);
+    const history = await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: event.dateTime,
+        status: "played",
+        isFriendly: false,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+      },
+    });
+
+    const post = await addMatchEvent({
+      request: ctxFor("POST", event.id, readToken, { type: "goal", team: "one" }).request,
+      params: { id: event.id, historyId: history.id },
+      url: new URL("http://localhost/api/test"),
+    } as any);
+    expect(post.status).toBe(403);
+    expect((await post.json()).error).toBe("insufficient_scope");
+    expect(await prisma.matchEvent.count({ where: { gameHistoryId: history.id } })).toBe(0);
+
+    const goal = await prisma.matchEvent.create({
+      data: { gameHistoryId: history.id, type: "goal", team: "one" },
+    });
+    const del = await deleteMatchEvent({
+      request: ctxFor("DELETE", event.id, readToken).request,
+      params: { id: event.id, historyId: history.id, matchEventId: goal.id },
+      url: new URL("http://localhost/api/test"),
+    } as any);
+    expect(del.status).toBe(403);
+    expect((await del.json()).error).toBe("insufficient_scope");
+    expect(await prisma.matchEvent.findUnique({ where: { id: goal.id } })).not.toBeNull();
   });
 
   it("lets a read-only token read through the seam, because a GET is not a mutation", async () => {

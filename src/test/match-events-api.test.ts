@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { resetIdempotencyCache } from "~/lib/idempotency";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: vi.fn(),
@@ -246,6 +247,27 @@ describe("POST match-events", () => {
     const stored = await prisma.gameHistory.findUnique({ where: { id: history.id } });
     expect(stored?.scoreOne).toBe(1);
     expect(stored?.scoreDerivedFromGoals).toBe(true);
+  });
+
+  it("does not duplicate a goal after the in-process idempotency cache is gone", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const key = `goal-${Date.now()}-${Math.random()}`;
+    const body = { type: "goal", team: "one", scorerName: "Alice" };
+
+    const first = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+
+    // The 5-minute TTL expired, or the server restarted, before the watch replayed.
+    resetIdempotencyCache();
+
+    const replay = await createEvent(postCtx({ id: event.id, historyId: history.id }, body, { "Idempotency-Key": key }));
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).event.id).toBe(firstBody.event.id);
+    expect(await prisma.matchEvent.count({ where: { gameHistoryId: history.id } })).toBe(1);
   });
 
   it("rejects an Idempotency-Key reused with a different goal payload", async () => {

@@ -39,7 +39,9 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   const isParticipant = session?.user
     ? await isSettledGameParticipant({ sessionUser: session.user, event, latestHistory: history })
     : false;
-  if (!authz.isOwner && !authz.isAdmin && !passwordHeld && !(isParticipant && !event.accessPassword)) {
+  // `allowed` carries the bearer's write scope: a read-only token keeps
+  // isOwner true, so checking the flags alone would let it write.
+  if (!authz.allowed && !passwordHeld && !(isParticipant && !event.accessPassword)) {
     return eventMutationDenied(
       event.accessPassword ? { ...authz, reason: "password_required" } : authz,
       "Forbidden.",

@@ -319,9 +319,13 @@ model MatchEvent {
   assistName          String?
   createdById         String?
   createdAt           DateTime    @default(now())
+  /// The client Idempotency-Key that created this row: a durable replay guard
+  /// for the offline watch queue, which outlives the in-process cache.
+  clientKey           String?
 
   @@index([gameHistoryId])
   @@index([scorerEventPlayerId])
+  @@unique([createdById, gameHistoryId, clientKey])
 }
 
 model MvpVote {
