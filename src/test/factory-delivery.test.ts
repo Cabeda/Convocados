@@ -730,7 +730,7 @@ describe("every agent that cannot fetch reads a snapshot instead", () => {
 });
 
 describe("executed slice delivery (marker provenance)", () => {
-  async function runDelivery(files: Record<string, string>, labels: string[]) {
+  async function runDelivery(files: Record<string, string>, labels: string[], extraEnv: Record<string, string> = {}) {
     const { mkdirSync, rmSync } = await import("node:fs");
     const { execFileSync } = await import("node:child_process");
     const root = mkdtempSync(path.join(tmpdir(), "factory-slice-"));
@@ -754,7 +754,7 @@ fs.appendFileSync(process.env.TRACE, JSON.stringify(entry) + "\\n");
       execFileSync(process.execPath, [path.join(process.cwd(), "scripts/factory/deliver.ts")], {
         env: { ...process.env, PATH: `${path.join(root, "bin")}:${process.env.PATH}`, TRACE: trace,
           MOCK_LABELS: JSON.stringify(labels),
-          GH_TOKEN: "installation-token", ISSUE: "937", HANDOFF_DIR: root },
+          GH_TOKEN: "installation-token", ISSUE: "937", HANDOFF_DIR: root, ...extraEnv },
         stdio: "pipe",
       });
       const calls = readFileSync(trace, "utf8").trim().split("\n").filter(Boolean)
@@ -762,6 +762,10 @@ fs.appendFileSync(process.env.TRACE, JSON.stringify(entry) + "\\n");
       return {
         created: calls.filter((c) => c.args.slice(0, 2).join(" ") === "pr create"),
         pushed: calls.some((c) => c.args.join(" ") === "push --porcelain origin factory/937-test"),
+        comments: calls.filter((c) => c.args.slice(0, 3).join(" ") === "issue comment 937")
+          .map((c) => c.args[c.args.indexOf("--body") + 1] ?? ""),
+        labels: calls.flatMap((c) => c.args.slice(0, 2).join(" ") === "issue edit"
+          ? c.args.filter((_arg, index) => c.args[index - 1] === "--add-label") : []),
       };
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
@@ -792,6 +796,51 @@ fs.appendFileSync(process.env.TRACE, JSON.stringify(entry) + "\\n");
     delete files.status;
     const run = await runDelivery(files, ["no-issue"]);
     expect(run.created).toEqual([]);
+  });
+
+  it("(d) a Gate 1-failed handoff is held as a retriable technical failure, not an unclassified decision", async () => {
+    const run = await runDelivery(sliceFiles({ "validation-failed": "Gate 1 did not validate the candidate.\n" }), []);
+    expect(run.created).toEqual([]);
+    const notice = run.comments.at(-1) ?? "";
+    expect(notice).toContain("<!-- factory:block:technical -->");
+    expect(notice).toContain("<!-- factory:diagnosis:");
+    expect(notice).not.toContain("<!-- factory:block:unknown -->");
+    expect(notice).not.toContain("has not been classified");
+    expect(notice).not.toContain("/factory resume");
+    expect(run.labels).toContain("factory:blocked");
+  });
+
+  it("(e) a blocked handoff with a concrete owner question still asks the owner", async () => {
+    const question = JSON.stringify({ question: "Publish the protected change?", recommendation: "Yes, after review." });
+    const run = await runDelivery(sliceFiles({ "owner-question.json": question }), []);
+    expect(run.created).toEqual([]);
+    const notice = run.comments.at(-1) ?? "";
+    expect(notice).toContain("<!-- factory:block:decision -->");
+    expect(notice).toContain("Publish the protected change?");
+    expect(notice).toContain("Yes, after review.");
+    expect(notice).toContain("/factory resume");
+    expect(notice).not.toContain("<!-- factory:block:technical -->");
+  });
+
+  it("(f) an owner-publication hold still asks for a concrete choice", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "factory-owner-publication-"));
+    try {
+      const publication = path.join(dir, "owner-publication.json");
+      writeFileSync(publication, JSON.stringify({ head: "a".repeat(40), protectedPaths: ["scripts/factory/gate.sh"] }));
+      const run = await runDelivery(sliceFiles({}), [], {
+        OWNER_PUBLICATION_FILE: publication,
+        RUNTIME_SHA: "b".repeat(40),
+        GITHUB_RUN_ID: "1",
+        GITHUB_REPOSITORY: "Cabeda/Convocados",
+      });
+      const notice = run.comments.at(-1) ?? "";
+      expect(notice).toContain("<!-- factory:block:decision -->");
+      expect(notice).toContain("Owner publication required");
+      expect(notice).toContain("scripts/factory/gate.sh");
+      expect(notice).toContain("mordecai publish-bundle");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedByMarker, blockKind, blockNotice, failureFingerprint, latestBlockedBy, latestBlockReport, ownerQuestion, reportedBlockKind } from "../../scripts/factory/block-report.ts";
+import { blockedByMarker, blockKind, blockNotice, failureFingerprint, latestBlockedBy, latestBlockReport, ownerQuestion, reportedBlockKind, technicalBlockNotice } from "../../scripts/factory/block-report.ts";
 
 const question = JSON.stringify({ question: "Keep the opt-in default off?", recommendation: "Yes, preserve existing behavior." });
 
@@ -9,9 +9,17 @@ describe("blocked work does not imply a missing owner decision", () => {
   });
   it("requires a successful, explicit decision handoff", () => {
     expect(blockKind("blocked\n", "success\n", question)).toBe("decision");
-    expect(blockKind("blocked", "success")).toBe("unknown");
     expect(blockKind("review", "success")).toBe("technical");
     expect(blockKind(undefined, "success")).toBe("technical");
+  });
+  it("classifies a successful blocked handoff with no owner question as technical, not unclassified", () => {
+    // A Gate 1 rejection or a stranded branch writes status=blocked from a
+    // successful agent step. It is exactly the case that used to be posted as
+    // `factory:block:unknown` and left on the owner forever (#2469).
+    expect(blockKind("blocked", "success")).toBe("technical");
+    expect(blockKind("blocked\n", "success\n")).toBe("technical");
+    expect(blockKind("blocked", "success", "{}")).toBe("technical");
+    expect(blockKind("blocked", "success", '{"question":"?"}')).toBe("technical");
   });
   it("routes technical failures to diagnosis without resetting budgets or asking for a product decision", () => {
     const body = blockNotice("technical", "Cabeda");
@@ -34,7 +42,19 @@ describe("blocked work does not imply a missing owner decision", () => {
   });
   it.each([undefined, "", "bad JSON", "null", "{}", '{"question":"?","recommendation":" "}', JSON.stringify({ question: "?", recommendation: "x".repeat(2001) })])("does not claim a concrete decision for invalid handoff %s", raw => {
     expect(ownerQuestion(raw)).toBeNull();
-    expect(blockKind("blocked", "success", raw)).toBe("unknown");
+    expect(blockKind("blocked", "success", raw)).toBe("technical");
+  });
+  it("renders the new technical hold as retriable and keeps unknown only for legacy notices", () => {
+    const kind = blockKind("blocked", "success");
+    const notice = technicalBlockNotice("Cabeda", "**Blocked.** Gate 1 did not validate the candidate.", "a".repeat(40));
+    expect(kind).toBe("technical");
+    const report = { author: "github-actions[bot]", body: notice, createdAt: "2026-12-18T10:00:00Z" };
+    expect(reportedBlockKind([report], "2026-12-18T10:00:00Z", [report.author])).toBe("technical");
+    expect(notice).toContain("<!-- factory:block:technical -->");
+    expect(notice).toContain(`<!-- factory:diagnosis:${"a".repeat(40)}:`);
+    expect(notice).not.toContain("has not been classified");
+    expect(notice).not.toContain("/factory resume");
+    expect(blockNotice("unknown", "Cabeda")).toContain("has not been classified");
   });
   it("uses only recent registered publishers, not old reports, quoted markers or strangers", () => {
     const since = "2026-12-06T10:00:00Z";

@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { signOwnerMergeNotice } from "../../scripts/factory/owner-merge.ts";
 import { loadConfig, roleLogin } from "../../scripts/factory/config.mjs";
-import { blockNotice, failureFingerprint, technicalBlockNotice } from "../../scripts/factory/block-report.ts";
+import { blockKind, blockNotice, failureFingerprint, technicalBlockNotice } from "../../scripts/factory/block-report.ts";
 import { activeAttempts, netAttempts, refundCount } from "../../scripts/factory/decisions.ts";
 
 const root = process.cwd();
@@ -1040,6 +1040,27 @@ describe("owner decision controller CLI", () => {
       const bodies = f.state().comments["7"].map(c => c.body);
       expect(bodies.filter(body => body.includes("factory:unblocked:44"))).toHaveLength(2);
       expect(f.run("7", "pending")).toContain("resumed=true");
+    } finally { f.cleanup(); }
+  });
+
+  it("retries a Gate 1 hold from a successful blocked handoff without an owner command", () => {
+    // The hold a Gate 1 rejection posts now carries the technical classification
+    // the decisions sweep already knows how to retry, so it leaves the owner
+    // queue without /factory resume while the attempt budget remains intact.
+    const kind = blockKind("blocked", "success", null);
+    expect(kind).toBe("technical");
+    const pin = "a".repeat(40);
+    const notice = technicalBlockNotice(loadConfig().owner, "**Blocked.** Gate 1 did not validate the candidate.", pin);
+    const f = fixture(roleLogin("repairer"), notice, {
+      notified: false, presetLabels: ["ready-for-agent", "factory:blocked"], runtimeSha: pin,
+    });
+    try {
+      expect(f.run("7", true)).toContain("targets=[7]");
+      expect(f.run("7")).toContain("resumed=true");
+      const bodies = f.state().comments["7"].map(c => c.body);
+      expect(bodies.some(body => body.includes("Retrying technical failure"))).toBe(true);
+      expect(bodies.some(body => body.includes("/factory resume"))).toBe(false);
+      expect(f.state().issues.find(issue => issue.number === 7)?.labels.some(label => label.name === "factory:blocked")).toBe(false);
     } finally { f.cleanup(); }
   });
 

@@ -249,6 +249,13 @@ reads the truth from GitHub.
 | `factory:explored` | Evidenced finding, awaiting triage or validated promotion; implementation requires `ready-for-agent`. |
 | `wayfinder:grilling` | Spec not yet implementable — needs a grilling session first. **Not** queued. |
 
+A hold records its kind in the notice: `technical` (a failed round, including a
+rejected Gate 1), `decision` (a bounded owner question), or `factory:blocked-by:#n`
+(an unrelated blocker). Only `decision` asks the owner; a technical hold is
+retried by the decisions sweep within the existing attempt budget and escalates
+with evidence when that budget is spent. A successful blocked handoff with no
+owner question is technical — an unclassified hold is only a legacy notice.
+
 New owner-authored issues with an Acceptance Criteria, Testing Decisions, or
 Verification section containing a substantive line (10+ characters) are queued
 on opening. Public submissions, existing human
