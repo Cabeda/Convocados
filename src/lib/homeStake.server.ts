@@ -50,7 +50,7 @@ export function homeStakeFromTable(
 
   const tier = tierOf(me.points, table.edges);
   const progress = tierProgress(me.points, tier, table.edges);
-  const membership = table.members.find((m) => m.eventPlayer.name === viewerName && m.crewId);
+  const membership = table.members.find((m) => m.name === viewerName && m.crewId);
   const crewStanding = membership?.crewId
     ? table.standings.crews.find((c) => c.crewId === membership.crewId)
     : undefined;

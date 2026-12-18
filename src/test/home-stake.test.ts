@@ -182,10 +182,10 @@ describe("getHomeStake", () => {
 
   it("falls through games with no membership, no Season and no Standing", async () => {
     const { user, event } = await seed();
-    const noPlayer = await prisma.event.create({ data: { title: "Not mine", dateTime: GAME_DAY } });
-    const noSeason = await prisma.event.create({ data: { title: "No season", dateTime: GAME_DAY } });
+    const noPlayer = await prisma.event.create({ data: { title: "Not mine", location: "Pitch", dateTime: GAME_DAY } });
+    const noSeason = await prisma.event.create({ data: { title: "No season", location: "Pitch", dateTime: GAME_DAY } });
     await prisma.eventPlayer.create({ data: { eventId: noSeason.id, name: "Viewer", userId: user.id } });
-    const noStanding = await prisma.event.create({ data: { title: "No standing", dateTime: GAME_DAY } });
+    const noStanding = await prisma.event.create({ data: { title: "No standing", location: "Pitch", dateTime: GAME_DAY } });
     await prisma.eventPlayer.create({ data: { eventId: noStanding.id, name: "Viewer", userId: user.id } });
     await prisma.season.create({
       data: {
