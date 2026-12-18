@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck -- component test type suppression for @testing-library/react screen exports
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, waitFor, cleanup } from "@testing-library/react";
+import { screen, within, waitFor, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
+import { cssFor } from "../emotionCss";
 import PublicGamesPage from "~/components/PublicGamesPage";
 
 // Mock __APP_VERSION__
@@ -236,6 +237,76 @@ describe("PublicGamesPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/No games match your filters in Lisboa/i)).toBeInTheDocument();
     });
+  });
+
+  // #2242 — jsdom has no layout engine, so "inside the card" is asserted as the
+  // CSS that caps the row at the card width and lets its controls shrink/wrap.
+  // The real geometry is covered by e2e/public-games.spec.ts at 320px.
+  it("keeps every filter and the view toggle inside the filter card at 390px (#2242)", () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    try {
+      renderWithTheme(<PublicGamesPage />);
+
+      // The bar is mounted while the feed is still loading — no state hides it
+      // behind the spinner, so the same containment holds on every render path.
+      const spotsSwitch = screen.getByLabelText(/Has spots/i);
+      const card = spotsSwitch.closest(".MuiPaper-root") as HTMLElement;
+      expect(card).not.toBeNull();
+
+      // Sport, City, Type in DOM order (the e2e geometry test uses the same order).
+      const combos = within(card).getAllByRole("combobox");
+      expect(combos).toHaveLength(3);
+      const [sport, city, type] = combos;
+      const toggles = ["Cards", "Table", "Map"].map((name) =>
+        within(card).getByRole("button", { name })
+      );
+
+      // All four filters and the view toggle live inside the one filter card.
+      for (const control of [sport, city, type, spotsSwitch, ...toggles]) {
+        expect(card!.contains(control)).toBe(true);
+      }
+
+      // The row shrinks to the card and wraps its controls instead of
+      // overflowing; none of the controls has a fixed minimum width.
+      const row = sport.closest(".MuiFormControl-root")!.parentElement as HTMLElement;
+      expect(cssFor(row)).toMatch(/flex-wrap:\s*wrap/);
+      expect(cssFor(row)).toMatch(/min-width:\s*0/);
+      for (const control of [sport, city, type]) {
+        expect(cssFor(control.closest(".MuiFormControl-root") as HTMLElement))
+          .toMatch(/min-width:\s*0/);
+      }
+      expect(cssFor(toggles[0].parentElement as HTMLElement))
+        .toMatch(/flex-shrink:\s*0/);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+    }
+  });
+
+  it("wraps a long card title instead of truncating it beside chips (#2242)", async () => {
+    const longTitle = "Friday night five-a-side at the riverside pitch with everyone";
+    // ResponsiveLayout also fetches (/api/admin/check), so override the default
+    // for every call in this test rather than queuing a one-shot response.
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: [{ ...mockEvents[0], title: longTitle }],
+        nextCursor: null,
+        hasMore: false,
+      }),
+    });
+
+    renderWithTheme(<PublicGamesPage />);
+
+    const title = await screen.findByRole("heading", { name: longTitle });
+    const css = cssFor(title);
+    expect(css).not.toMatch(/white-space:\s*nowrap/);
+    expect(css).not.toMatch(/text-overflow:\s*ellipsis/);
+
+    const card = title.closest(".MuiPaper-root") as HTMLElement;
+    expect(cssFor(card)).toMatch(/overflow-wrap:\s*anywhere/);
+    // The sport/recurrence labels are captions, never chips beside the title.
+    expect(card.querySelector(".MuiChip-root")).toBeNull();
   });
 
 });
