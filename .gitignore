@@ -114,6 +114,8 @@ src/lib/__generated__/
 
 # Factory handoff: the agent's bundle and summary, delivered by the next job
 .factory-handoff/
+# Local agent scratch handoff path — never part of a delivered Change
+.cline-handoff/
 
 # The Reviewer's verdict. Gitignored so the agent action leaves the tree clean:
 # an untracked file makes it commit and push, and a pull_request checkout has no

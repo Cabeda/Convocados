@@ -9,7 +9,8 @@ import {
   type SkillUpdate,
 } from "./skill";
 import { MVP_ELO_BONUS } from "./mvp.constants";
-import { loadReplayGames } from "./gameRoster.server";
+import { loadReplayGames, rosterNamesForEvent } from "./gameRoster.server";
+import { canonicalNameForRoster } from "./snapshotParticipants";
 
 interface TeamSnapshot {
   team: string;
@@ -39,8 +40,18 @@ export async function processGame(
   if (entry?.isFriendly || entry?.eloProcessed) return [];
   if (lineups.length !== 2) return [];
 
-  const teamOnePlayers = lineups[0].players.map((p) => p.name);
-  const teamTwoPlayers = lineups[1].players.map((p) => p.name);
+  // A frozen snapshot keeps its stored casing, but PlayerRating is keyed by an
+  // exact name. Resolve against the roster before any write so one player owns
+  // one rating row (and one EventPlayer mirror) whatever spelling the recorded
+  // lineup used — including the raw-MCP path that calls us directly.
+  const roster = await rosterNamesForEvent(eventId);
+  const resolved: TeamSnapshot[] = lineups.map((team) => ({
+    ...team,
+    players: team.players.map((p) => ({ ...p, name: canonicalNameForRoster(p.name, roster) })),
+  }));
+
+  const teamOnePlayers = resolved[0].players.map((p) => p.name);
+  const teamTwoPlayers = resolved[1].players.map((p) => p.name);
   const allNames = [...teamOnePlayers, ...teamTwoPlayers];
 
   // Get or create the OpenSkill posterior for all players.
@@ -72,7 +83,7 @@ export async function processGame(
       mu: r.ratingMu ?? undefined,
       sigma: r.ratingSigma ?? undefined,
     })),
-    lineups,
+    resolved,
     scoreOne,
     scoreTwo,
   );
@@ -131,7 +142,10 @@ export async function processGame(
     if (votes.length > 0) {
       const tally = new Map<string, number>();
       for (const v of votes) {
-        tally.set(v.votedForName, (tally.get(v.votedForName) ?? 0) + 1);
+        // Vote names are denormalized too: a variant spelling must credit the
+        // same canonical row that just received the game's skill update.
+        const name = canonicalNameForRoster(v.votedForName, roster);
+        tally.set(name, (tally.get(name) ?? 0) + 1);
       }
       const maxVotes = Math.max(...tally.values());
       const mvpNames = Array.from(tally.entries())
@@ -197,11 +211,16 @@ export async function recalculateAllRatings(eventId: string): Promise<number> {
     where: { eventId, initialRating: { not: null } },
     select: { name: true, initialRating: true },
   });
-  const initialRatings = new Map(
-    existingRatings
-      .filter((r): r is typeof r & { initialRating: number } => r.initialRating !== null)
-      .map((r) => [r.name, r.initialRating])
-  );
+  // Manual seeds are denormalized names as well: canonicalize them before the
+  // reset, otherwise a variant row's seed is lost and the replay re-creates it
+  // under the roster spelling as an unrated 1000.
+  const roster = await rosterNamesForEvent(eventId);
+  const initialRatings = new Map<string, number>();
+  for (const r of existingRatings) {
+    if (r.initialRating === null) continue;
+    const name = canonicalNameForRoster(r.name, roster);
+    if (!initialRatings.has(name) || r.name.trim() === name) initialRatings.set(name, r.initialRating);
+  }
 
   // Reset all ratings and processed flags. The EventPlayer counters are a
   // mirror of this replay, so they must start from zero too — otherwise a

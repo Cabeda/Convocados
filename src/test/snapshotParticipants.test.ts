@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalNameForRoster,
   namesFromPaymentsSnapshot,
   namesFromTeamsSnapshot,
   isHistoryParticipant,
@@ -95,5 +96,29 @@ describe("isHistoryParticipant", () => {
   it("returns false for a history without a teamsSnapshot", () => {
     expect(isHistoryParticipant({ teamsSnapshot: null }, "Alice")).toBe(false);
     expect(isHistoryParticipant(null, "Alice")).toBe(false);
+  });
+});
+
+describe("canonicalNameForRoster", () => {
+  const roster = ["Sam", "Bob", " sam"];
+
+  it("keeps an exact trimmed match's own spelling, never a namesake's", () => {
+    expect(canonicalNameForRoster("Sam", roster)).toBe("Sam");
+    expect(canonicalNameForRoster(" sam", ["Sam", " sam"])).toBe("sam");
+  });
+
+  it("resolves a unique case-variant to the roster spelling", () => {
+    expect(canonicalNameForRoster("sam", ["Sam", "Bob"])).toBe("Sam");
+    expect(canonicalNameForRoster("  BOB ", roster)).toBe("Bob");
+  });
+
+  it("never guesses when two roster rows share a normalized name", () => {
+    expect(canonicalNameForRoster("SAM", roster)).toBe("SAM");
+  });
+
+  it("keeps an unmatched or empty name trimmed", () => {
+    expect(canonicalNameForRoster("Dave", roster)).toBe("Dave");
+    expect(canonicalNameForRoster("  ", roster)).toBe("");
+    expect(canonicalNameForRoster(null, roster)).toBe("");
   });
 });

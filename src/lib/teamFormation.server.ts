@@ -9,7 +9,8 @@ import { syncGamePayments } from "./settlement.server";
 import type { Prisma } from "./db.server";
 import { getRosterCapacity } from "./roster.server";
 import { stableBalance } from "./teamBalance";
-import { loadReplayGames } from "./gameRoster.server";
+import { loadReplayGames, rosterNamesForEvent } from "./gameRoster.server";
+import { canonicalNameForRoster } from "./snapshotParticipants";
 import { Randomize } from "./random";
 import type { Imatch } from "./random";
 import { applyFormationLayout } from "./teams";
@@ -97,10 +98,24 @@ export async function reconcileFormations(eventId: string, sport: string | null,
   }
 }
 
-/** Event's ELO ratings as a name to rating map; unrated players score 1000. */
-async function loadRatingMap(eventId: string): Promise<Map<string, number>> {
-  const ratings = await prisma.playerRating.findMany({ where: { eventId } });
-  return new Map(ratings.map((r) => [r.name, r.rating]));
+/**
+ * Event's ELO ratings keyed by canonical roster name; unrated players score
+ * 1000. A legacy case-variant row resolves to its roster player instead of
+ * being an unrated twin, so rebalances never read 1000 for someone whose rating
+ * was recorded under another spelling.
+ */
+export async function loadRatingMap(eventId: string): Promise<Map<string, number>> {
+  const [ratings, roster] = await Promise.all([
+    prisma.playerRating.findMany({ where: { eventId } }),
+    rosterNamesForEvent(eventId),
+  ]);
+  const map = new Map<string, number>();
+  for (const r of ratings) {
+    const name = canonicalNameForRoster(r.name, roster);
+    // When two spellings collapsed onto one player, the canonical row wins.
+    if (!map.has(name) || r.name.trim() === name) map.set(name, r.rating);
+  }
+  return map;
 }
 
 /**

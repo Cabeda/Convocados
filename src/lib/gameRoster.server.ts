@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.server";
-import { drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
+import { canonicalNameForRoster, drawnNamesFromSnapshot, namesFromTeamsSnapshot, normalizeName } from "./snapshotParticipants";
 import { activeParticipantsWhere } from "./activeParticipants.server";
 import type { LeaderboardGame } from "./leaderboard";
 import { parseTeamsSnapshot, type SnapshotTeams } from "./gameSnapshot";
@@ -45,6 +45,19 @@ async function snapshotForOccurrence(eventId: string, occurrence: Occurrence): P
 
 function lineupNames(teams: SnapshotTeams | null, fallback: string[]): string[] {
   return [...new Set(teams ? teams.flatMap((team) => team.players) : fallback)];
+}
+
+/**
+ * The event's roster spellings — the identity every replay and rating lookup
+ * resolves against. Frozen snapshots keep their stored casing, so without this
+ * one pool a case-variant name would become a second player.
+ */
+export async function rosterNamesForEvent(
+  eventId: string,
+  db: Pick<typeof prisma, "eventPlayer"> = prisma,
+): Promise<string[]> {
+  const rows = await db.eventPlayer.findMany({ where: { eventId }, select: { name: true } });
+  return rows.map((row) => row.name);
 }
 
 type RosterParticipantRow = { team: string | null; eventPlayer: { name: string } };
@@ -582,6 +595,7 @@ export async function loadReplayGames(
   db: LineupDb = prisma,
 ): Promise<LeaderboardGame[]> {
   if (occurrences.length === 0) return [];
+  const roster = await rosterNamesForEvent(eventId);
   const ids = occurrences.map((o) => o.id);
   const times = occurrences.map((o) => o.dateTime);
   const [games, histories] = await Promise.all([
@@ -622,6 +636,13 @@ export async function loadReplayGames(
       teams = parseTeamsSnapshot(teamsSnapshotFromGame(game, frozen));
     }
     if (!teams) continue;
+    // A frozen snapshot keeps its stored casing. Resolve each name against the
+    // roster here, at the replay seam, so standings, Season Rank and ELO all
+    // see the one canonical player instead of a case-variant twin.
+    teams = [
+      { ...teams[0], players: teams[0].players.map((name) => canonicalNameForRoster(name, roster)) },
+      { ...teams[1], players: teams[1].players.map((name) => canonicalNameForRoster(name, roster)) },
+    ];
     const key = game?.id ?? o.id;
     const kept = replay.get(key);
     if (kept && (snapshotById.get(kept.id) !== null || snapshotById.get(o.id) === null)) continue;

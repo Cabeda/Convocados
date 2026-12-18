@@ -132,6 +132,26 @@ export function drawnNamesFromSnapshot(
   return rosterNames.filter((_, i) => admitted.has(i));
 }
 
+/**
+ * The roster spelling a name recorded in a snapshot or rating row belongs to.
+ * An exact trimmed match names its own row (so two drawn namesakes spelled
+ * `Sam` and `sam` never merge); otherwise a case-insensitive match resolves
+ * only when it is unique — one participant renamed in case alone still lands
+ * on their roster row. An unmatched or ambiguous name keeps its trimmed
+ * spelling: the rule never guesses which person a variant name means.
+ */
+export function canonicalNameForRoster(
+  name: string | null | undefined,
+  rosterNames: readonly string[],
+): string {
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return trimmed;
+  if (rosterNames.some((candidate) => candidate.trim() === trimmed)) return trimmed;
+  const needle = normalizeName(trimmed);
+  const matches = rosterNames.filter((candidate) => normalizeName(candidate) === needle);
+  return matches.length === 1 ? matches[0].trim() : trimmed;
+}
+
 export interface BallotRow {
   id: string;
   name: string;
