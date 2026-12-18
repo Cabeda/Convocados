@@ -17,8 +17,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +44,7 @@ import dev.convocados.wear.ui.ongoing.ongoingScoreText
 import dev.convocados.wear.ui.ongoing.shouldShowQuickGameOngoing
 import dev.convocados.wear.ui.screen.score.GameClock
 import dev.convocados.wear.ui.screen.score.GameEdgeProgress
+import dev.convocados.wear.ui.screen.score.gameActionSemantics
 import dev.convocados.wear.ui.screen.score.LARGE_FONT_SCALE
 import dev.convocados.wear.ui.screen.score.MIN_DISPLAY_DP_FOR_SET_HISTORY
 import dev.convocados.wear.ui.screen.score.SCORE_HINT_TOP_INSET
@@ -194,8 +193,21 @@ internal fun QuickScoreContent(
                     // one, right half team two. The ring and the clock draw
                     // over it, so nothing is reserved for them. On square both
                     // halves fill the display, so every point in a half taps.
+                    // End/Save are swipes on the parent box with no buttons,
+                    // so this layout needs the same TalkBack anchor as the
+                    // structured editor.
+                    val endLabel = stringResource(R.string.quick_end_action)
+                    val saveLabel = stringResource(R.string.quick_save_action)
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .gameActionSemantics(
+                                label = stringResource(R.string.score_actions),
+                                actions = listOf(
+                                    CustomAccessibilityAction(endLabel) { onEnd(); true },
+                                    CustomAccessibilityAction(saveLabel) { onSave(); true },
+                                ),
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TeamScoreButton(
@@ -308,28 +320,26 @@ private fun QuickSetScoreEditor(
     val tiebreakLabel = stringResource(if (isTiebreak) R.string.games else R.string.tiebreak)
     val endGameLabel = stringResource(R.string.quick_end_action)
     val saveGameLabel = stringResource(R.string.quick_save_action)
+    // End/Save have no buttons in any layout — only swipes — so their custom
+    // actions must exist at every font scale and display size, not just in
+    // compact. Next/Tie keep their buttons outside compact, so they only need
+    // the action form where the row is gone (WCAG 2.5.7 / 4.1.2).
+    val gameActions = listOfNotNull(
+        if (compact && state.scoreSets.size < 5) {
+            CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
+        } else {
+            null
+        },
+        if (compact) CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true } else null,
+        CustomAccessibilityAction(endGameLabel) { onEnd(); true },
+        CustomAccessibilityAction(saveGameLabel) { onSave(); true },
+    )
     Column(
         modifier = modifier
-            // Compact keeps Next/Tie visible as buttons, but End/Save have
-            // no buttons in any layout — only swipes. All four actions are
-            // exposed as TalkBack custom actions in compact so no terminal
-            // action is gesture-only for non-sighted players (WCAG 2.5.7 /
-            // 4.1.2); the visible pill above teaches sighted players the
-            // same swipes.
-            .semantics {
-                if (compact) {
-                    customActions = listOfNotNull(
-                        if (state.scoreSets.size < 5) {
-                            CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
-                        } else {
-                            null
-                        },
-                        CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
-                        CustomAccessibilityAction(endGameLabel) { onEnd(); true },
-                        CustomAccessibilityAction(saveGameLabel) { onSave(); true },
-                    )
-                }
-            }
+            .gameActionSemantics(
+                label = stringResource(R.string.score_actions),
+                actions = gameActions,
+            )
             .pointerInput(compact) {
                 if (compact) {
                     val threshold = 64.dp.toPx()
