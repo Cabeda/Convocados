@@ -187,6 +187,7 @@ object DesignSystemCatalog {
         "src/components/event/story/LastGameRecap.tsx",
         "src/components/event/story/Lineup.tsx",
         "src/components/event/story/LiveScore.tsx",
+        "src/components/event/story/LiveSetsScore.tsx",
         "src/components/event/story/ManageLineup.tsx",
         "src/components/event/story/MvpPicker.tsx",
         "src/components/event/story/NextGame.tsx",
