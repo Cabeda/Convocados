@@ -981,6 +981,9 @@ model NotificationPreferences {
   // ADR 0018: Organizer daily digest mode
   digestMode           Boolean  @default(false)
   digestTime           String   @default("09:00") // HH:MM in user's timezone
+  // IANA zone the time was picked in. Null = legacy row: keep the old
+  // server-local reading until the user next saves a summary time.
+  digestTimezone       String?
   // When the daily digest last went out; the cron's once-a-day claim.
   digestLastSentAt     DateTime?
 
