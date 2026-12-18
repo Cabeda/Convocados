@@ -418,10 +418,19 @@ describe("POST /api/auth/mobile-native — error handling", () => {
 });
 
 describe("POST /api/auth/mobile-native — refresh", () => {
-  async function seedUserWithRefreshToken() {
+  async function seedUserWithRefreshToken(opts: {
+    revoked?: Date | null;
+    expiresAt?: Date;
+    sessionId?: string;
+  } = {}) {
     const user = await prisma.user.create({
       data: { id: "u-refresh", email: "refresh@example.com", name: "Refresh User", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
     });
+    if (opts.sessionId) {
+      await prisma.session.create({
+        data: { id: opts.sessionId, token: `session-${opts.sessionId}`, userId: user.id, expiresAt: new Date(Date.now() + 86400_000) },
+      });
+    }
     const refreshToken = randomBytes(32).toString("hex");
     await prisma.oauthRefreshToken.create({
       data: {
@@ -430,7 +439,9 @@ describe("POST /api/auth/mobile-native — refresh", () => {
         userId: user.id,
         clientId: "convocados-mobile-app",
         scopes: "openid",
-        expiresAt: new Date(Date.now() + 30 * 86400_000),
+        expiresAt: opts.expiresAt ?? new Date(Date.now() + 30 * 86400_000),
+        revoked: opts.revoked ?? null,
+        sessionId: opts.sessionId ?? null,
       },
     });
     return { user, refreshToken };
@@ -472,6 +483,33 @@ describe("POST /api/auth/mobile-native — refresh", () => {
     await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
     const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
     expect(res.status).toBe(401);
+  });
+
+  it("rejects a revoked refresh token that is still unexpired (#2324)", async () => {
+    const { refreshToken } = await seedUserWithRefreshToken({ revoked: new Date() });
+    const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toContain("Invalid or expired");
+    // Revocation must not rotate into a fresh, live token.
+    expect(await prisma.oauthRefreshToken.count()).toBe(1);
+  });
+
+  it("rejects an expired refresh token (#2324)", async () => {
+    const { refreshToken } = await seedUserWithRefreshToken({
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
+    expect(res.status).toBe(401);
+  });
+
+  it("rotation preserves the web-session link on the new refresh token (#2324)", async () => {
+    const { refreshToken } = await seedUserWithRefreshToken({ sessionId: "s-linked" });
+    const res = await POST(ctx({ action: "refresh", refresh_token: refreshToken }));
+    expect(res.status).toBe(200);
+    const { refresh_token: rotated } = await res.json();
+    const record = await prisma.oauthRefreshToken.findFirst({ where: { token: rotated } });
+    expect(record?.sessionId).toBe("s-linked");
   });
 });
 
@@ -539,6 +577,28 @@ describe("POST /api/auth/mobile-native — google-link (ADR 0040)", () => {
       ctxWithAuth({ action: "google-link", idToken: "tok" }, "not-a-real-token"),
     );
     expect(res.status).toBe(401);
+  });
+
+  it("returns 401 for a revoked access token (#2324)", async () => {
+    const revokedToken = randomBytes(32).toString("hex");
+    await prisma.user.create({
+      data: { id: "revoked-link-user", email: "revoked-link@example.com", name: "Revoked", emailVerified: true, createdAt: new Date(), updatedAt: new Date() },
+    });
+    await prisma.oauthAccessToken.create({
+      data: {
+        id: randomUUID(),
+        token: revokedToken,
+        userId: "revoked-link-user",
+        clientId: "convocados-mobile-app",
+        scopes: "openid",
+        expiresAt: new Date(Date.now() + 3600_000),
+        revoked: new Date(),
+      },
+    });
+    const res = await POST(ctxWithAuth({ action: "google-link", idToken: "tok" }, revokedToken));
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.error).toContain("Not authenticated");
   });
 
   it("returns 400 when idToken is missing", async () => {
