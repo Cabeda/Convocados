@@ -223,6 +223,50 @@ describe("HomePage — Up next + Discover (ADR 0041)", () => {
     });
   });
 
+  const stake = {
+    eventId: "evt-play-1",
+    seasonId: "season-1",
+    seasonName: "Autumn Season",
+    rp: 9,
+    tier: 2,
+    tierName: "Gold",
+    place: 2,
+    crewPlace: 1,
+    crewName: "The Crew",
+    rpToNextTier: 6,
+    nextTierName: "Platinum",
+  };
+
+  it("renders the Home stake card above Up next with RP, tier, Place, Crew and next Tier", async () => {
+    buildFetch({ ...homePayload, stake });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByText(/Autumn Season/)).toBeVisible();
+    expect(within(card).getByText(/9 RP · Gold/)).toBeVisible();
+    expect(within(card).getByText(/Place 2/)).toBeVisible();
+    expect(within(card).getByText(/The Crew/)).toBeVisible();
+    expect(within(card).getByText("#1 of the table")).toBeVisible();
+    expect(within(card).getByText("6 RP to Platinum")).toBeVisible();
+    expect(within(card).getByRole("link", { name: "Open game" })).toHaveAttribute("href", "/events/evt-play-1");
+  });
+
+  it("shows Top tier when there is no next Tier", async () => {
+    buildFetch({ ...homePayload, stake: { ...stake, rpToNextTier: null, nextTierName: null } });
+    renderWithTheme(<HomePage />);
+
+    const card = await screen.findByTestId("home-stake-card");
+    expect(within(card).getByText("Top tier")).toBeVisible();
+  });
+
+  it("hides the stake card when the API has no Season stake", async () => {
+    buildFetch({ ...homePayload, stake: null });
+    renderWithTheme(<HomePage />);
+
+    await screen.findByText("Up next");
+    expect(screen.queryByTestId("home-stake-card")).not.toBeInTheDocument();
+  });
+
   it("gives discover cards a readable title, localized capacity, and an identifiable join link", async () => {
     const title = "Saturday football at the community sports centre";
     buildFetch({

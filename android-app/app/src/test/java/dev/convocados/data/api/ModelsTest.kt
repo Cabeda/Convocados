@@ -214,6 +214,45 @@ class ModelsTest {
         assertNull(game.currentGameId)
     }
 
+    // ── Issue #2382: Home stake card wire format ─────────────────────────────
+
+    @Test
+    fun `decodes the home stake with RP tier place crew and next tier`() {
+        val home = json.decodeFromString<HomeResponse>(
+            """{"stake":{"eventId":"e1","seasonId":"s1","seasonName":"Autumn Season","rp":9,"tier":2,"tierName":"Gold","place":2,"crewPlace":1,"crewName":"The Crew","rpToNextTier":6,"nextTierName":"Platinum"}}"""
+        )
+        val stake = home.stake!!
+        assertEquals("e1", stake.eventId)
+        assertEquals("s1", stake.seasonId)
+        assertEquals("Autumn Season", stake.seasonName)
+        assertEquals(9, stake.rp)
+        assertEquals(2, stake.tier)
+        assertEquals("Gold", stake.tierName)
+        assertEquals(2, stake.place)
+        assertEquals(1, stake.crewPlace)
+        assertEquals("The Crew", stake.crewName)
+        assertEquals(6, stake.rpToNextTier)
+        assertEquals("Platinum", stake.nextTierName)
+    }
+
+    @Test
+    fun `decodes a top tier stake with no next tier and no crew`() {
+        val home = json.decodeFromString<HomeResponse>(
+            """{"stake":{"eventId":"e1","seasonId":"s1","seasonName":"Season","rp":24,"tier":5,"tierName":"Master","place":1}}"""
+        )
+        val stake = home.stake!!
+        assertNull(stake.crewPlace)
+        assertNull(stake.crewName)
+        assertNull(stake.rpToNextTier)
+        assertNull(stake.nextTierName)
+    }
+
+    @Test
+    fun `defaults the home stake to null when absent or null`() {
+        assertNull(json.decodeFromString<HomeResponse>("{}").stake)
+        assertNull(json.decodeFromString<HomeResponse>("""{"stake":null}""").stake)
+    }
+
     // ── ADR 0059: Season cadence wire format (issue #2249) ─────────────────
 
     @Test

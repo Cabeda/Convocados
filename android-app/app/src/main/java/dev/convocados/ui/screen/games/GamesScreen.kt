@@ -40,6 +40,7 @@ import dev.convocados.data.api.EventSummary
 import dev.convocados.data.api.MyGamesResponse
 import dev.convocados.data.api.CoPlaySuggestion
 import dev.convocados.data.api.HomeResponse
+import dev.convocados.data.api.HomeStake
 import dev.convocados.data.api.HomeAction
 import dev.convocados.data.api.HomeInvitation
 import dev.convocados.data.api.HomeRosterAdd
@@ -48,6 +49,7 @@ import dev.convocados.data.api.PublicEvent
 import dev.convocados.data.api.UpNextGame
 import dev.convocados.data.repository.EventRepository
 import dev.convocados.data.repository.RecentlyViewedEvent
+import dev.convocados.ui.screen.rankings.RankTierNames
 import dev.convocados.designsystem.MatchDayTokens
 import dev.convocados.designsystem.StoryNumeralRole
 import dev.convocados.ui.screen.event.story.gameDateParts
@@ -379,8 +381,14 @@ fun GamesScreen(
                     }
                 }
 
-                // ADR 0041: Up next — games the user plays or organizes.
+                // Issue #2382: Home stake card — the viewer's live Season standing.
                 if (!showArchived) {
+                    home?.stake?.let { stake ->
+                        item(key = "home-stake") {
+                            HomeStakeCard(stake = stake, onClick = { onEventClick(stake.eventId) })
+                        }
+                    }
+                    // ADR 0041: Up next — games the user plays or organizes.
                     item(key = "up-next-header") {
                         SectionHeader(stringResource(R.string.up_next))
                     }
@@ -850,6 +858,52 @@ internal fun FeaturedGame(game: UpNextGame, onOpen: () -> Unit) {
         )
         Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("featured-open")) {
             Text(stringResource(R.string.game_details))
+        }
+    }
+}
+
+/**
+ * Issue #2382: the viewer's live Season standing above Up next. Reuses the
+ * Rank strings already translated in all six locales on both platforms, so no
+ * new keys are needed and web/Android copy stays in step.
+ */
+@Composable
+internal fun HomeStakeCard(stake: HomeStake, onClick: () -> Unit) {
+    val tierName = RankTierNames.getOrElse(stake.tier) { stake.tierName }
+    OutlinedCard(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("home-stake-card")) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                "${stringResource(R.string.season_rank)} · ${stake.seasonName}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.post_game_rank_delta, stake.rp.toString()),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(tierName, style = MaterialTheme.typography.titleMedium)
+            }
+            Text(stringResource(R.string.post_game_rank_place, stake.place), style = MaterialTheme.typography.bodyMedium)
+            if (stake.crewPlace != null) {
+                Text(
+                    listOfNotNull(stake.crewName, stringResource(R.string.story_stakes_crew_place, stake.crewPlace.toString())).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                if (stake.rpToNextTier != null && stake.nextTierName != null) {
+                    stringResource(R.string.post_game_rank_to_next, stake.rpToNextTier.toString(), stake.nextTierName)
+                } else {
+                    stringResource(R.string.season_rank_top_tier)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

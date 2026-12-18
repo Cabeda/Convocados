@@ -2099,7 +2099,7 @@ export const openApiSpec = {
       get: {
         summary: "Signed-in Home feed: next games (Up next) + a glimpse of joinable public games (Discover)",
         tags: ["Users"],
-        responses: { "200": { description: "Up next + Discover" }, "401": { description: "Unauthorized" } },
+        responses: { "200": { description: "Up next + Discover + optional viewer Season stake" }, "401": { description: "Unauthorized" } },
       },
     },
     "/api/me/lab-features": {

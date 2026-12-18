@@ -62,6 +62,21 @@ interface UpNextGame {
   playerState?: "in" | "out" | "pending";
 }
 
+/** Home stake card (#2382): the viewer's live Season standing from GET /api/me/home. */
+interface HomeStake {
+  eventId: string;
+  seasonId: string;
+  seasonName: string;
+  rp: number;
+  tier: number;
+  tierName: string;
+  place: number;
+  crewPlace: number | null;
+  crewName: string | null;
+  rpToNextTier: number | null;
+  nextTierName: string | null;
+}
+
 interface DiscoverGame {
   id: string;
   url: string;
@@ -101,6 +116,8 @@ interface HomeData {
   /** Pending invitations addressed to the viewer, and direct-add acknowledgements. */
   invitations?: HomeInvitation[];
   rosterAdds?: HomeRosterAdd[];
+  /** Viewer's Season standing; absent when there is no active Season to show. */
+  stake?: HomeStake | null;
 }
 
 interface DashboardData {
@@ -237,6 +254,49 @@ function UpNextCard({ game, locale, t }: { game: UpNextGame; locale: Locale; t: 
           </Box>
           <Chip label={t(sportPreset.labelKey as Parameters<typeof t>[0])} size="small" variant="outlined" color="primary" />
         </Stack>
+      </Stack>
+    </Paper>
+  );
+}
+
+/**
+ * Home stake card (#2382): the viewer's RP, Tier, Place and Crew place in the
+ * Season covering the next game, plus how far the next Tier is. Built only from
+ * existing translated strings so web and Android stay in step without new keys.
+ */
+export function HomeStakeCard({ stake, t }: { stake: HomeStake; t: TFunction }) {
+  return (
+    <Paper
+      variant="outlined"
+      data-testid="home-stake-card"
+      sx={{ borderRadius: 3, p: 2, borderColor: "primary.main", bgcolor: "action.hover" }}
+    >
+      <Stack spacing={0.5}>
+        <Typography variant="overline" color="primary" fontWeight={800} sx={{ lineHeight: 1.2 }}>
+          {t("seasonRankTitle")} · {stake.seasonName}
+        </Typography>
+        <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: "wrap", alignItems: "baseline" }}>
+          <Typography variant="h6" fontWeight={800}>
+            {stake.rp} {t("seasonRankColRp")} · {stake.tierName}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {t("seasonRankColPlace")} {stake.place}
+          </Typography>
+          {stake.crewPlace !== null && (
+            <Typography variant="body2" color="text.secondary">
+              {stake.crewName ? `${stake.crewName} · ` : ""}
+              {t("stakesPreviewCrewPlace", { place: stake.crewPlace })}
+            </Typography>
+          )}
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {stake.rpToNextTier !== null && stake.nextTierName
+            ? t("seasonRankToNext", { n: stake.rpToNextTier, tier: stake.nextTierName })
+            : t("seasonRankTopTier")}
+        </Typography>
+        <Box>
+          <Button size="small" href={`/events/${stake.eventId}`}>{t("openGame")}</Button>
+        </Box>
       </Stack>
     </Paper>
   );
@@ -644,6 +704,9 @@ export default function HomePage() {
               </Paper>
             ) : (
               <>
+                {/* Home stake card — the viewer's live Season standing (#2382) */}
+                {home?.stake && <HomeStakeCard stake={home.stake} t={t} />}
+
                 {/* Up next — replaced by the player groups shelf when playerHome is on */}
                 {!playerHomeEnabled && (
                   <Box>

@@ -8,6 +8,9 @@ import { findDiscoverableUpcomingEvents } from "../../../lib/discoverableEvents.
 import { computeHomeActions } from "../../../lib/homeActions.server";
 import { gamePhase } from "../../../lib/gameStatus";
 import { persistGamePhase } from "../../../lib/gameStatus.server";
+import { computeSeasonTable } from "../../../lib/seasonRank.server";
+import { seasonCoveringDayWhere } from "../../../lib/seasonSetup.server";
+import { tierOf, tierProgress, TIER_NAMES } from "../../../lib/seasonRank";
 
 /** Signed-in Home: the soonest few games the user plays/organizes, plus a
  *  glimpse of Discoverable Events they could join. See ADR 0041. */
@@ -52,6 +55,77 @@ interface UpNextEvent {
   status: string;
   relation: "organizer" | "admin" | "player";
   playerState?: "in" | "out" | "pending";
+}
+
+/**
+ * Home stake card (issue #2382): the viewer's live standing in the active Season
+ * covering the next game. Derived from the shared `computeSeasonTable` replay —
+ * the same table the Rank, the Season page and the Stakes Preview use — so the
+ * card can never disagree with them. Null when there is nothing honest to show:
+ * no active Season, Rank off, the viewer is not in the table, or no Up-next game.
+ */
+interface HomeStake {
+  eventId: string;
+  seasonId: string;
+  seasonName: string;
+  rp: number;
+  tier: number;
+  tierName: string;
+  place: number;
+  crewPlace: number | null;
+  crewName: string | null;
+  rpToNextTier: number | null;
+  nextTierName: string | null;
+}
+
+async function getHomeStake(
+  userId: string,
+  games: { eventId: string; dateTime: Date }[],
+): Promise<HomeStake | null> {
+  for (const game of games) {
+    const found = await prisma.season.findFirst({
+      where: seasonCoveringDayWhere(game.eventId, game.dateTime, "active"),
+      orderBy: { registrationOpensAt: "desc" },
+      select: { id: true },
+    });
+    const table = found ? await computeSeasonTable(game.eventId, found.id) : null;
+    if (!table?.enabled) continue;
+
+    // A user can carry more than one EventPlayer name in an Event (merged
+    // identities); the table is keyed by name, so take their best standing.
+    const viewerNames = new Set(
+      (await prisma.eventPlayer.findMany({
+        where: { eventId: game.eventId, userId },
+        select: { name: true },
+      })).map((row) => row.name),
+    );
+    const me = table.standings.players
+      .filter((player) => viewerNames.has(player.name))
+      .sort((a, b) => a.rank - b.rank)[0];
+    if (!me) continue;
+
+    const tier = tierOf(me.points, table.edges);
+    const progress = tierProgress(me.points, tier, table.edges);
+    const crewId = table.season.memberships.find(
+      (member) => member.userId === userId && member.withdrawnAt === null,
+    )?.crewId ?? null;
+    const crew = crewId ? table.standings.crews.find((c) => c.crewId === crewId) ?? null : null;
+
+    return {
+      eventId: game.eventId,
+      seasonId: table.season.id,
+      seasonName: table.season.name,
+      rp: me.points,
+      tier,
+      tierName: TIER_NAMES[tier] ?? "",
+      place: me.rank,
+      crewPlace: crew?.rank ?? null,
+      crewName: crew?.name ?? null,
+      rpToNextTier: progress.toNext,
+      nextTierName: progress.nextTier === null ? null : TIER_NAMES[progress.nextTier] ?? "",
+    };
+  }
+  return null;
 }
 
 export const GET: APIRoute = async ({ request }) => {
@@ -288,5 +362,13 @@ export const GET: APIRoute = async ({ request }) => {
   ]);
   const suggestAddGames = playedElsewhere > 0 || ownedActive === 0;
 
-  return Response.json({ upNext, discover, actions, suggestAddGames, invitations, rosterAdds });
+  // Home stake card (#2382): the viewer's standing in the Season covering the
+  // soonest Up-next game, falling through to a later game when that one has no
+  // active Season. Null (card hidden) on every empty/forbidden path.
+  const stake = await getHomeStake(
+    userId,
+    merged.map(({ row }) => ({ eventId: row.id, dateTime: row.dateTime })),
+  );
+
+  return Response.json({ upNext, discover, actions, suggestAddGames, invitations, rosterAdds, stake });
 };
