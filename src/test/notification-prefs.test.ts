@@ -262,6 +262,18 @@ describe("PUT /api/me/notification-preferences", () => {
     expect(stored!.digestTime).toBe("18:30");
   });
 
+  it("stores the IANA zone alongside the digest time", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    const res = await PUT(putCtx({ digestTime: "23:50", digestTimezone: "Europe/Lisbon" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.digestTime).toBe("23:50");
+    expect(body.digestTimezone).toBe("Europe/Lisbon");
+    const stored = await testPrisma.notificationPreferences.findUnique({ where: { userId: user.id } });
+    expect(stored!.digestTimezone).toBe("Europe/Lisbon");
+  });
+
   it("rejects a digestTime that is not HH:MM", async () => {
     const user = await seedUser();
     mockAuth(user.id);
@@ -269,6 +281,16 @@ describe("PUT /api/me/notification-preferences", () => {
       const res = await PUT(putCtx({ digestTime }));
       expect(res.status, `digestTime=${digestTime}`).toBe(400);
     }
+  });
+
+  it("rejects a digestTimezone that is not a real zone", async () => {
+    const user = await seedUser();
+    mockAuth(user.id);
+    for (const digestTimezone of ["Mars/Olympus", "", 930, "x".repeat(65)]) {
+      const res = await PUT(putCtx({ digestTimezone }));
+      expect(res.status, `digestTimezone=${digestTimezone}`).toBe(400);
+    }
+    expect(await testPrisma.notificationPreferences.count({ where: { userId: user.id } })).toBe(0);
   });
 });
 

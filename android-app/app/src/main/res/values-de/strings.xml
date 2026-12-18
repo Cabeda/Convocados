@@ -850,6 +850,8 @@
     <string name="story_collect_next_game">Nächstes Spiel: %1$s</string>
     <string name="story_collect_choose">Person wählen</string>
     <string name="story_collect_change">Ändern</string>
+    <string name="story_collect_choose_title">Sammler wählen</string>
+    <string name="story_collect_choose_label">Wer sammelt?</string>
     <string name="story_collect_needs_details">Sag, wie man dich bezahlen soll — sonst hat die Erinnerung keinen Link</string>
     <string name="story_collect_no_details">%1$s hat noch nicht gesagt, wie man zahlt</string>
     <string name="story_collect_done_claim">Du sammelst für das nächste Spiel ein</string>

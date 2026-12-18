@@ -1366,6 +1366,7 @@ export interface ApiOperations {
       reminder1h: boolean;
       digestMode: boolean;
       digestTime: string;
+      digestTimezone: string | null;
       createdAt?: string;
       updatedAt?: string;
     };
@@ -1390,6 +1391,7 @@ export interface ApiOperations {
       reminder1h?: boolean;
       digestMode?: boolean;
       digestTime?: string;
+      digestTimezone?: string;
     };
     response: {
       id?: string;
@@ -1412,6 +1414,7 @@ export interface ApiOperations {
       reminder1h: boolean;
       digestMode: boolean;
       digestTime: string;
+      digestTimezone: string | null;
       createdAt?: string;
       updatedAt?: string;
     };

@@ -834,6 +834,10 @@ data class SettlementActionRequest(val gameId: String, val eventPlayerId: String
 @Serializable
 data class SettlementBulkRequest(val gameId: String)
 
+/** One roster player an owner/admin may name as collector. Mirrors a `candidates[]` entry from `GET payments/payer`. */
+@Serializable
+data class PayerCandidate(val eventPlayerId: String, val name: String)
+
 /**
  * Who is collecting for the current Game and what the viewer may do about it
  * (ADR 0055). Mirrors `GET /api/events/{id}/payments/payer`.
@@ -851,6 +855,10 @@ data class PayerState(
     /** The reminder has somewhere to send people. Whether, never where; null when the server does not say. */
     val payerHasDetails: Boolean? = null,
     val vacant: Boolean = false,
+    /** Owner/admin: may put any roster player in the role. */
+    val canManage: Boolean = false,
+    /** Active roster players an owner/admin may name; empty for everyone else. */
+    val candidates: List<PayerCandidate> = emptyList(),
 )
 
 @Serializable

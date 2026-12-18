@@ -12,6 +12,11 @@ import { apiRequest } from "~/lib/api/client";
 
 type Prefs = typeof DEFAULTS;
 
+/** The wall clock the timezone input was filled from; Intl is the source of truth. */
+function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
 export function NotificationSettingsPage() {
   return <ThemeModeProvider><NotificationSettingsSection /></ThemeModeProvider>;
 }
@@ -52,9 +57,17 @@ export function NotificationSettingsSection() {
     setPrefs(updated);
     setSaving(true);
     try {
-      await apiRequest("PUT /api/me/notification-preferences", {
-        body: { [field]: newValue },
-      });
+      // A legacy row has no zone until the user next saves a time. Switching
+      // the digest on is the other moment the browser's clock is authoritative.
+      if (field === "digestMode" && newValue) {
+        await apiRequest("PUT /api/me/notification-preferences", {
+          body: { digestMode: true, digestTimezone: browserTimeZone() },
+        });
+      } else {
+        await apiRequest("PUT /api/me/notification-preferences", {
+          body: { [field]: newValue },
+        });
+      }
       setSnackbar(t("notificationsSaved"));
     } catch {
       setPrefs(prefs);
@@ -69,7 +82,9 @@ export function NotificationSettingsSection() {
     const previous = savedDigestTime;
     setSavingDigestTime(true);
     try {
-      await apiRequest("PUT /api/me/notification-preferences", { body: { digestTime: value } });
+      await apiRequest("PUT /api/me/notification-preferences", {
+        body: { digestTime: value, digestTimezone: browserTimeZone() },
+      });
       setSavedDigestTime(value);
       setSnackbar(t("notificationsSaved"));
     } catch {

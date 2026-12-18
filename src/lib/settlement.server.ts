@@ -249,8 +249,8 @@ export async function isEventParticipant(eventId: string, userId: string): Promi
 
 /**
  * Whether a user took part in a specific game — an active participant or the
- * game's player-payer. Used to authorize settling a share from the history /
- * game-detail page, matching what the card lets a participant edit.
+ * game's player-payer. Settlement deliberately guards on `isGamePayer` instead:
+ * taking part does not grant the right to clear a debt (#2277).
  */
 export async function isGameParticipant(eventId: string, gameId: string, userId: string): Promise<boolean> {
   if (!userId) return false;
@@ -270,9 +270,10 @@ export async function isGameParticipant(eventId: string, gameId: string, userId:
 }
 
 /**
- * Whether a user is the game's player-payer. Unlike `isGameParticipant`, this is
- * only true for the payer: an ordinary participant may settle their own share,
- * but may not revert the whole game's payments.
+ * Whether a user is the game's standing player-payer. This is the guard for
+ * settling and reverting shares: only the payer (or an owner/admin) may move a
+ * payment to paid, because paid clears the ledger balance (#2277). A stand-down
+ * keeps the id for history but vacates the role.
  */
 export async function isGamePayer(eventId: string, gameId: string, userId: string): Promise<boolean> {
   if (!userId) return false;
