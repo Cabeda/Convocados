@@ -3,10 +3,12 @@ package dev.convocados.wear.ui.fixture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -441,6 +443,17 @@ class WearLargeFontTest {
                 node.config.getOrNull(SemanticsActions.CustomActions)
                     ?.map { it.label }
                     ?.containsAll(labels) == true
+            },
+        )
+        // The node hosting the actions must itself be a focusable TalkBack stop:
+        // a bare customActions carrier has no role or click, so TalkBack never
+        // lands on it and the swipes stay gesture-only. This is the exact gap
+        // PR #2436 replaced a test for: deleting role/onClick from
+        // gameActionSemantics must turn these two assertions red.
+        anchor.assert(hasClickAction())
+        anchor.assert(
+            SemanticsMatcher("TalkBack anchor has Role.Button") { node ->
+                node.config.getOrNull(SemanticsProperties.Role) == Role.Button
             },
         )
         val actions = anchor.fetchSemanticsNode().config
