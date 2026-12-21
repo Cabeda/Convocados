@@ -6,6 +6,8 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { renderWithTheme } from "../render";
 import PublicGamesPage from "~/components/PublicGamesPage";
+import { formatDateInTz, dateFormatTag } from "~/lib/timezones";
+import { detectLocale } from "~/lib/i18n";
 
 // Mock __APP_VERSION__
 (globalThis as any).__APP_VERSION__ = "0.0.0-test";
@@ -42,6 +44,42 @@ const mockEvents = [
     spotsLeft: 0,
   },
 ];
+
+// #2491 — an event whose kickoff is 08:18 in Pacific/Auckland (13h ahead of the
+// UTC reader). The discovery list used to show a bare "08:18" with no zone.
+const aucklandEvent = {
+  id: "evt-auckland",
+  title: "Auckland Kickoff",
+  location: "Auckland",
+  city: null,
+  latitude: null,
+  longitude: null,
+  sport: "football-5v5",
+  dateTime: "2026-12-23T19:18:00.000Z",
+  timezone: "Pacific/Auckland",
+  maxPlayers: 10,
+  playerCount: 2,
+  spotsLeft: 8,
+  isRecurring: false,
+};
+
+// Same options the page uses, with the short zone name the fix adds. Deriving
+// the expected text from the shared helper/Intl keeps all six locales covered
+// and avoids hardcoding an English abbreviation in the assertion.
+const kickoffOptions = {
+  weekday: "short", month: "short", day: "numeric",
+  hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+} as const;
+
+function expectedKickoff() {
+  const locale = detectLocale();
+  const date = new Date(aucklandEvent.dateTime);
+  const zoneName = new Intl.DateTimeFormat(dateFormatTag(locale), {
+    timeZone: "Pacific/Auckland", timeZoneName: "short",
+  }).formatToParts(date).find((p) => p.type === "timeZoneName")?.value ?? "";
+  const text = formatDateInTz(date, locale, "Pacific/Auckland", kickoffOptions);
+  return { zoneName, text };
+}
 
 const mockFetch = vi.fn();
 // apiRequest reads the content-type header; these tests stub only the parsed body.
@@ -236,6 +274,45 @@ describe("PublicGamesPage", () => {
     await waitFor(() => {
       expect(screen.getByText(/No games match your filters in Lisboa/i)).toBeInTheDocument();
     });
+  });
+
+  it("labels the card kickoff with the event timezone (#2491)", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [aucklandEvent], nextCursor: null, hasMore: false }),
+    });
+
+    renderWithTheme(<PublicGamesPage />);
+
+    const title = await screen.findByText("Auckland Kickoff");
+    const time = title.closest("article")?.querySelector("time");
+    expect(time).not.toBeNull();
+
+    const { zoneName, text } = expectedKickoff();
+    expect(zoneName).toBeTruthy();
+    expect(time?.textContent).toBe(text);
+    expect(time?.textContent).toContain(zoneName);
+    expect(time?.textContent).toContain("08:18");
+  });
+
+  it("labels the table Date & time cell with the event timezone (#2491)", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [aucklandEvent], nextCursor: null, hasMore: false }),
+    });
+
+    const user = userEvent.setup();
+    renderWithTheme(<PublicGamesPage />);
+
+    await screen.findByText("Auckland Kickoff");
+    await user.click(screen.getByRole("button", { name: "Table" }));
+
+    const row = screen.getByText("Auckland Kickoff").closest("tr");
+    expect(row).not.toBeNull();
+    const cells = row!.querySelectorAll("td");
+    const { zoneName, text } = expectedKickoff();
+    expect(cells[3]?.textContent).toBe(text);
+    expect(cells[3]?.textContent).toContain(zoneName);
   });
 
 });

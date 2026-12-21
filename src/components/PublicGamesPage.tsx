@@ -71,6 +71,7 @@ function CardView({ events, locale, t }: {
           dateTime={event.dateTime}
           kickoff={formatDateInTz(new Date(event.dateTime), locale, event.timezone || "UTC", {
             weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+            timeZoneName: "short",
           })}
           recurrence={recurrenceLabel(event.recurrenceRule, locale) ?? (event.isRecurring ? t("recurring") : null)}
           city={event.city}
@@ -130,7 +131,7 @@ function TableView({ events, locale, t }: {
                   <Typography variant="body2" color="text.secondary" noWrap>
                     {formatDateInTz(date, locale, ev.timezone || "UTC", {
                       weekday: "short", month: "short", day: "numeric",
-                      hour: "2-digit", minute: "2-digit",
+                      hour: "2-digit", minute: "2-digit", timeZoneName: "short",
                     })}
                   </Typography>
                 </TableCell>
