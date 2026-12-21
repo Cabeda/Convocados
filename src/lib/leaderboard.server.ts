@@ -9,6 +9,7 @@ import {
   type SeasonMember,
 } from "./leaderboard";
 import { seasonCompetitiveWindow } from "./seasonSetup.server";
+import { resolveExpectedGames } from "./seasonRank.server";
 import { loadReplayGames } from "./gameRoster.server";
 
 export interface LeaderboardScope {
@@ -26,6 +27,8 @@ export interface LeaderboardPayload {
   gamesCount: number;
   /** The Season's scoring rule, so the table can label full and half rounds. */
   ruleVersion?: string;
+  /** Expected Games that scale a v3 Season's Crew window. */
+  expectedGames?: number | null;
   hidden?: boolean;
 }
 
@@ -129,10 +132,15 @@ export async function computeLeaderboardPayload(
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, ownerId: true, showCompetitiveData: true } });
   if (!event) return null;
 
-  if (!event.showCompetitiveData) {
-    const { isOwner, isAdmin } = await checkOwnership(request, event.ownerId, undefined, eventId);
-    if (!isOwner && !isAdmin) return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
-  }
+  // `showCompetitiveData` gates the *detail*: per-player points, goals, assists,
+  // MVP and per-game rows. A scoped Season is the opted-in layer, so its Crew
+  // standings stay visible to any reader with Event access even when the flag is
+  // off (owner decision #2228, 2026-12-14; friendly-competition-pilot.md). The
+  // Event-wide scope has no opted-in competition and stays fully hidden.
+  const { isOwner, isAdmin } = event.showCompetitiveData
+    ? { isOwner: false, isAdmin: false }
+    : await checkOwnership(request, event.ownerId, undefined, eventId);
+  const fullDetail = event.showCompetitiveData || isOwner || isAdmin;
 
   const [history, seasons] = await Promise.all([
     prisma.gameHistory.findMany({ where: { eventId }, orderBy: { dateTime: "asc" } }),
@@ -175,19 +183,40 @@ export async function computeLeaderboardPayload(
   const startsAt = window?.startsAt ?? null;
   const endsAt = window?.endsAt ?? null;
   const qualifyingIds = new Set(filterLeaderboardGames(allGames, { startsAt, endsAt }).map((game) => game.id));
-  const gameStats = await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt });
+  // A reader who may only see the Crew table never loads the individual
+  // goals/assists/MVP rows: the standings need only results and membership.
+  const gameStats = fullDetail
+    ? await loadGameStats(eventId, qualifyingIds, { startsAt, endsAt })
+    : new Map<string, Map<string, PlayerGameStats>>();
   const ruleVersion = selectedSeason?.ruleVersion ?? "season-v1";
-  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion });
+  // Resolve the cadence the same way the Rank table does, so a newly stamped
+  // Season with no persisted count scores under its real window on every surface.
+  const expectedGames = selectedSeason ? await resolveExpectedGames(eventId, selectedSeason) : null;
+  const standings = calculateLeaderboard(allGames, selectedSeason ? seasonMembers : undefined, { startsAt, endsAt, gameStats, ruleVersion, expectedGames });
 
-  return {
-    scope: {
-      type: selectedSeason ? "season" : "event",
-      seasonId: selectedSeason?.id ?? null,
-      name: selectedSeason?.name ?? null,
-      startsAt: toIso(startsAt),
-      endsAt: toIso(endsAt),
-    },
-    ruleVersion,
-    ...standings,
+  const scope: LeaderboardScope = {
+    type: selectedSeason ? "season" : "event",
+    seasonId: selectedSeason?.id ?? null,
+    name: selectedSeason?.name ?? null,
+    startsAt: toIso(startsAt),
+    endsAt: toIso(endsAt),
   };
+
+  if (!fullDetail) {
+    if (!selectedSeason) return { hidden: true, scope: EMPTY_SCOPE, players: [], crews: [], gamesCount: 0 };
+    // Rank Points, Tier and Place come from the ungated `/rank` route; here the
+    // opted-in Season keeps its Crew standings, scope and games count, while
+    // every individual and per-game detail row is withheld.
+    return {
+      hidden: true,
+      scope,
+      players: [],
+      crews: standings.crews,
+      gamesCount: standings.gamesCount,
+      ruleVersion,
+      expectedGames,
+    };
+  }
+
+  return { scope, ruleVersion, expectedGames, ...standings };
 }

@@ -212,6 +212,7 @@ private fun reviewDestinations(): List<ReviewDestination> {
     every { payer.busy } returns MutableStateFlow(false)
     every { payer.error } returns MutableStateFlow(null)
     every { payer.announcement } returns MutableStateFlow(null)
+    every { payer.assignGeneration } returns MutableStateFlow(0)
 
     val publicGames = PublicGamesViewModel(api)
     val profile = mockk<ProfileViewModel>(relaxed = true)

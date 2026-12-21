@@ -5,9 +5,11 @@
  * instead of individual Tier 2 notifications. Critical events still break through.
  *
  * ponytail: runs once per cron cycle (5-minute maintenance tick). Checks if the
- * current time matches the user's digestTime (±30min window) and claims the day
- * with digestLastSentAt before sending, so at most one digest goes out per day.
- * Upgrade path: per-event digest vs global; timezone-aware scheduling.
+ * current time matches the user's digestTime and claims the window with
+ * digestLastSentAt before sending, so at most one digest goes out per window.
+ * Rows with a saved zone use [target, target+30min) in that zone and wrap
+ * midnight; legacy rows keep the old server-local ±30min reading.
+ * Upgrade path: per-event digest vs global.
  */
 import { prisma } from "./db.server";
 import { getRosterCapacity } from "./roster.server";
@@ -21,33 +23,135 @@ export interface DigestResult {
   sent: string[];
 }
 
+export interface DigestWindow {
+  /** True when the current wall-clock minute is in [target, target + 30). */
+  inWindow: boolean;
+  /** Instant the window opened — the once-a-day claim boundary. */
+  opensAt: Date;
+}
+
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The browser's IANA zone is the only zone database the runtime carries. */
+function zonedParts(at: Date, timeZone: string): ZonedParts | null {
+  try {
+    let formatter = zonedFormatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+      });
+      zonedFormatters.set(timeZone, formatter);
+    }
+    const parts = formatter.formatToParts(at);
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    // `hour` can read "24" at midnight in some ICU builds.
+    return {
+      year: get("year"), month: get("month"), day: get("day"),
+      hour: get("hour") % 24, minute: get("minute"), second: get("second"),
+    };
+  } catch {
+    // A hand-edited row must not take down the whole cron tick.
+    return null;
+  }
+}
+
+function asUtcMillis(p: ZonedParts): number {
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+}
+
+/**
+ * UTC instant of a wall-clock time on a local date. On a fall-back the same
+ * wall clock occurs twice; verification keeps both instants and we return the
+ * first (earliest), so the claim boundary does not move when the hour repeats.
+ * A time inside a spring-forward gap matches nothing and returns null.
+ */
+function wallTimeToUtc(target: ZonedParts, timeZone: string): Date | null {
+  const wallAsUtc = asUtcMillis({ ...target, second: 0 });
+  const matches = new Set<number>();
+  // Zone offsets span roughly -12h..+14h; probing across that range also finds
+  // the two offsets on either side of a transition near the chosen time.
+  for (let h = -12; h <= 14; h++) {
+    const probe = new Date(wallAsUtc + h * 3_600_000);
+    const seen = zonedParts(probe, timeZone);
+    if (!seen) return null;
+    const candidate = wallAsUtc - (asUtcMillis(seen) - probe.getTime());
+    const check = zonedParts(new Date(candidate), timeZone);
+    if (check && asUtcMillis(check) === wallAsUtc) matches.add(candidate);
+  }
+  if (matches.size === 0) return null;
+  return new Date(Math.min(...matches));
+}
+
+/**
+ * Resolve a digest time against an instant. A saved zone is interpreted in that
+ * zone, with a window opening at the chosen time and wrapping midnight; a
+ * legacy row keeps the old server-local ±30min window and start-of-day claim.
+ */
+export function digestWindow(now: Date, digestTime: string, timeZone?: string | null): DigestWindow {
+  const [hh, mm] = (digestTime || "09:00").split(":").map(Number);
+  const targetMin = (hh || 0) * 60 + (mm || 0);
+  // Anchor the opening to the minute boundary so ticks at different seconds in
+  // the same minute agree on the claim boundary.
+  const minuteStart = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
+
+  if (timeZone) {
+    const zoned = zonedParts(now, timeZone);
+    if (zoned) {
+      const currentMin = zoned.hour * 60 + zoned.minute;
+      const elapsed = (((currentMin - targetMin) % 1440) + 1440) % 1440;
+      // The window opened at the chosen wall clock on the local date whose
+      // clock is past it: today, or yesterday when it wrapped past midnight.
+      const openingMs = Date.UTC(zoned.year, zoned.month - 1, zoned.day);
+      const openingDay = new Date(openingMs - (currentMin < targetMin ? 86_400_000 : 0));
+      const anchored = wallTimeToUtc({
+        year: openingDay.getUTCFullYear(), month: openingDay.getUTCMonth() + 1,
+        day: openingDay.getUTCDate(), hour: hh || 0, minute: mm || 0, second: 0,
+      }, timeZone);
+      return {
+        inWindow: elapsed < 30,
+        // A spring-forward gap has no such instant; keep the minute-anchored
+        // reading so a corrupt or transitioning zone cannot throw the tick.
+        opensAt: anchored ?? new Date(minuteStart.getTime() - elapsed * 60_000),
+      };
+    }
+  }
+
+  const currentMin = now.getHours() * 60 + now.getMinutes();
+  const diff = Math.abs(currentMin - targetMin);
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
+  return { inWindow: !(diff > 30 && diff < (24 * 60 - 30)), opensAt: startOfDay };
+}
+
 /**
  * Process organizer digests. Called from the cron.
- * Finds owners/admins with digestMode=true whose digestTime matches now (±30min).
+ * Finds owners/admins with digestMode=true whose digestTime window is open now.
  */
 export async function processOrganizerDigests(): Promise<DigestResult> {
   const now = new Date();
-  const currentMM = now.getMinutes();
-  // The cron ticks every 5 minutes, so the ±30-min window matches thirteen
-  // times. A digest already sent since the start of today is not sent again.
-  const startOfDay = new Date(now);
-  startOfDay.setHours(0, 0, 0, 0);
   const result: DigestResult = { sent: [] };
 
   const digestUsers = await prisma.notificationPreferences.findMany({
     // A stale digestMode row set while push was off must not bring the summary
     // back: the global mute wins over the digest switch.
     where: { digestMode: true, pushEnabled: true },
-    select: { userId: true, digestTime: true },
+    select: { userId: true, digestTime: true, digestTimezone: true },
   });
 
   for (const du of digestUsers) {
-    const [hh, mm] = (du.digestTime || "09:00").split(":").map(Number);
-    // Check if we're within the 30-min window
-    const targetMin = hh * 60 + mm;
-    const currentMin = now.getHours() * 60 + currentMM;
-    const diff = Math.abs(currentMin - targetMin);
-    if (diff > 30 && diff < (24 * 60 - 30)) continue; // not in window
+    const window = digestWindow(now, du.digestTime || "09:00", du.digestTimezone);
+    if (!window.inWindow) continue;
 
     // Find events this user owns or admins
     const ownedEvents = await prisma.event.findMany({
@@ -137,12 +241,13 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
     };
     const english = localize("en");
 
-    // Claim today's digest with a compare-and-swap: the first tick inside the
-    // window wins, the rest find digestLastSentAt already today and skip.
+    // Claim this window with a compare-and-swap: the first tick inside it wins.
+    // The boundary is the window's opening instant, so a 23:50 summary is not
+    // sent again by the same window's 00:10 tick after midnight.
     const claimed = await prisma.notificationPreferences.updateMany({
       where: {
         userId: du.userId,
-        OR: [{ digestLastSentAt: null }, { digestLastSentAt: { lt: startOfDay } }],
+        OR: [{ digestLastSentAt: null }, { digestLastSentAt: { lt: window.opensAt } }],
       },
       data: { digestLastSentAt: now },
     });
@@ -155,7 +260,7 @@ export async function processOrganizerDigests(): Promise<DigestResult> {
       // Release the claim so the next tick in the window can retry rather than
       // losing the day's only summary to a transient push failure.
       await prisma.notificationPreferences
-        .updateMany({ where: { userId: du.userId, digestLastSentAt: { gte: startOfDay } }, data: { digestLastSentAt: null } })
+        .updateMany({ where: { userId: du.userId, digestLastSentAt: { gte: window.opensAt } }, data: { digestLastSentAt: null } })
         .catch(() => {});
       log.error({ userId: du.userId, err }, "Failed to send organizer digest");
     }

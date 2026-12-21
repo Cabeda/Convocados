@@ -3,11 +3,16 @@ package dev.convocados.ui.screen.seasons
 import dev.convocados.data.api.ConvocadosApi
 import dev.convocados.data.api.CrewCaptain
 import dev.convocados.data.api.CrewCaptainMember
+import dev.convocados.data.api.CoPlayer
+import dev.convocados.data.api.CoPlayersResponse
+import dev.convocados.data.api.CrewDraftInput
 import dev.convocados.data.api.CrewProposal
 import dev.convocados.data.api.CrewProposalCandidate
 import dev.convocados.data.api.CrewProposalResponse
 import dev.convocados.data.api.CrewProposalsResponse
 import dev.convocados.data.api.EventDetail
+import dev.convocados.data.api.OkResponse
+import dev.convocados.data.api.RecommendCrewsResponse
 import dev.convocados.data.api.SeasonDetailResponse
 import dev.convocados.data.api.SeasonRankPayload
 import dev.convocados.data.api.SeasonRankPlayer
@@ -235,5 +240,153 @@ class SeasonDetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals(null, vm.message.value)
+    }
+
+    private fun recommendResponse() = RecommendCrewsResponse(
+        crews = listOf(
+            CrewDraftInput(name = "Red", membershipIds = listOf("m1", "m2"), keptFromPreviousSeason = 2),
+            CrewDraftInput(name = "Blue", membershipIds = listOf("m3", "m4"), keptFromPreviousSeason = 1),
+        ),
+    )
+
+    @Test
+    fun `recommendCrews shows the drafts and the members kept from last Season`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendResponse()
+
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.crewDrafts.value.size)
+        assertEquals(3, vm.recommendKept.value)
+    }
+
+    @Test
+    fun `a failed re-recommend keeps the previous hint and drafts`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendResponse()
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        coEvery { api.recommendCrews(any(), any(), any()) } throws RuntimeException("offline")
+        vm.recommendCrews("e1", "s1", 3)
+        advanceUntilIdle()
+
+        assertEquals(3, vm.recommendKept.value)
+        assertEquals(2, vm.crewDrafts.value.size)
+        assertEquals("offline", vm.message.value)
+    }
+
+    @Test
+    fun `a successful save clears the drafts and the kept hint`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendResponse()
+        coEvery { api.saveCrews(any(), any(), any()) } returns OkResponse()
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        vm.saveCrews("e1", "s1")
+        advanceUntilIdle()
+
+        assertTrue(vm.crewDrafts.value.isEmpty())
+        assertEquals(null, vm.recommendKept.value)
+    }
+
+    @Test
+    fun `a failed save keeps the drafts and the hint`() = runTest {
+        stubLoad()
+        coEvery { api.recommendCrews(any(), any(), any()) } returns recommendResponse()
+        coEvery { api.saveCrews(any(), any(), any()) } throws RuntimeException("offline")
+        val vm = SeasonDetailViewModel(api)
+        vm.recommendCrews("e1", "s1", 2)
+        advanceUntilIdle()
+
+        vm.saveCrews("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(2, vm.crewDrafts.value.size)
+        assertEquals(3, vm.recommendKept.value)
+        assertEquals("offline", vm.message.value)
+    }
+
+    @Test
+    fun `a proposer gets the co-play counts merged into candidate rows`() = runTest {
+        stubLoad(
+            CrewProposalsResponse(
+                candidates = listOf(CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Ana")),
+                canPropose = true,
+            ),
+        )
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse(
+            players = listOf(CoPlayer(name = "Ana", userId = "u1", coPlayCount = 4)),
+        )
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(4, vm.proposalCandidates.value[0].coPlayCount)
+        coVerify { api.fetchCoPlayers() }
+    }
+
+    @Test
+    fun `a non-proposer never fetches co-players and shows no hint`() = runTest {
+        stubLoad(
+            CrewProposalsResponse(
+                candidates = listOf(CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Ana")),
+                canPropose = false,
+            ),
+        )
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { api.fetchCoPlayers() }
+        assertEquals(0, vm.proposalCandidates.value[0].coPlayCount)
+    }
+
+    @Test
+    fun `a failed co-players fetch leaves the candidates with no hint and no error`() = runTest {
+        stubLoad(
+            CrewProposalsResponse(
+                candidates = listOf(CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Ana")),
+                canPropose = true,
+            ),
+        )
+        coEvery { api.fetchCoPlayers() } throws RuntimeException("offline")
+
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        assertEquals(0, vm.proposalCandidates.value[0].coPlayCount)
+        assertEquals(null, vm.message.value)
+    }
+
+    @Test
+    fun `submitting a proposal reloads and re-merges the co-play hint`() = runTest {
+        stubLoad(
+            CrewProposalsResponse(
+                candidates = listOf(CrewProposalCandidate(membershipId = "m1", userId = "u1", name = "Ana")),
+                canPropose = true,
+            ),
+        )
+        coEvery { api.fetchCoPlayers() } returns CoPlayersResponse(
+            players = listOf(CoPlayer(name = "Ana", userId = "u1", coPlayCount = 2)),
+        )
+        coEvery { api.submitCrewProposal(any(), any(), any(), any()) } returns CrewProposalResponse(CrewProposal(id = "p1"))
+        val vm = SeasonDetailViewModel(api)
+        vm.load("e1", "s1")
+        advanceUntilIdle()
+
+        vm.submitProposal("e1", "s1", "Rockets", listOf("m1"))
+        advanceUntilIdle()
+
+        assertEquals(2, vm.proposalCandidates.value[0].coPlayCount)
+        coVerify(atLeast = 2) { api.fetchCoPlayers() }
     }
 }

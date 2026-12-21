@@ -1,5 +1,6 @@
 
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { jwt } from "better-auth/plugins";
@@ -80,6 +81,35 @@ export async function ensureTrustedClientInDB() {
   });
 }
 
+const MOBILE_CLIENT_ID = "convocados-mobile-app";
+
+/**
+ * Web session revocation must reach native tokens too (#2324). Better Auth
+ * deletes Session rows on "sign out other devices" / password change, but the
+ * phone's OAuth refresh token is minted outside Better Auth and would keep
+ * rotating for 30 days on a lost device. Revoke both standing native token
+ * rows in the same request that ended the web sessions.
+ *
+ * `keepSessionId` is the still-live acting session (revokeOtherSessions) or
+ * the freshly rotated one (change-password). A token explicitly linked to it
+ * survives; unlinked phone tokens and every other device's tokens die.
+ */
+async function revokeNativeTokens(userId: string, keepSessionId: string | null) {
+  const where = {
+    userId,
+    clientId: MOBILE_CLIENT_ID,
+    // One-time magic-link codes are short-lived auth codes, not standing
+    // credentials — revoking one in flight would only strand a valid sign-in.
+    scopes: { not: "_onetime_code" },
+    ...(keepSessionId
+      ? { OR: [{ sessionId: null }, { sessionId: { not: keepSessionId } }] }
+      : {}),
+  };
+  const revoked = new Date();
+  await prisma.oauthRefreshToken.updateMany({ where, data: { revoked } });
+  await prisma.oauthAccessToken.updateMany({ where, data: { revoked } });
+}
+
 export const auth = betterAuth({
   baseURL: baseUrl,
   database: prismaAdapter(prisma, { provider: "sqlite" }),
@@ -146,6 +176,34 @@ export const auth = betterAuth({
         },
       },
     },
+  },
+  // One seam for every web revocation path: delete the sessions with Better
+  // Auth, then revoke the account's other-device native tokens in the same
+  // request. Success- and flag-gated so a wrong password, an unauthenticated
+  // call or a plain password change cannot revoke a still-valid phone.
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      const { path } = ctx;
+      if (
+        path !== "/revoke-other-sessions" &&
+        path !== "/revoke-sessions" &&
+        path !== "/change-password"
+      ) return;
+      const returned = ctx.context.returned;
+      if (!returned || isAPIError(returned)) return;
+      if (
+        path === "/change-password" &&
+        (ctx.body as { revokeOtherSessions?: unknown })?.revokeOtherSessions !== true
+      ) return;
+
+      const session = ctx.context.newSession ?? ctx.context.session;
+      const userId = session?.user?.id;
+      if (!userId) return;
+      // Sign-out-everywhere leaves no acting device. The other two keep the
+      // device that made the request, identified by its web session link.
+      const keepSessionId = path === "/revoke-sessions" ? null : (session.session?.id ?? null);
+      await revokeNativeTokens(userId, keepSessionId);
+    }),
   },
   // Better Auth keys rate limits (and session IP tracking) on the client IP.
   // Behind Fly's edge proxy the verified address arrives in `Fly-Client-IP`,

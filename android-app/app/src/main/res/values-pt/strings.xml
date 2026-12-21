@@ -363,6 +363,13 @@
     <string name="competitive_rankings_desc">Um interruptor liga as classificações, equipas equilibradas, Classificação da Época e impacto do MVP.</string>
     <string name="competitive_settings_locked">As definições competitivas estão bloqueadas enquanto uma Época estiver ativa.</string>
     <string name="advanced_settings">Avançado</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Confirmar habituais automaticamente</string>
+    <string name="auto_confirm_tooltip">Quem jogou os últimos jogos seguidos fica confirmado para o próximo. Uma falta reinicia a série.</string>
+    <string name="auto_confirm_threshold">Jogos seguidos</string>
+    <string name="digest_mode">Receber um resumo diário dos jogos que organizo, em vez de avisos em tempo real</string>
+    <string name="digest_mode_hint">Aplica-se apenas aos jogos que organiza. Os avisos de atividade de jogadores desses jogos ficam para o resumo; os lembretes de início e os pedidos de resultado no fim do jogo ficam em pausa. Casa cheia ou vaga aberta continuam a chegar de imediato.</string>
+    <string name="digest_time">Hora do resumo</string>
     <string name="mvp_voting">Votação MVP</string>
     <string name="mvp_elo">ELO do MVP</string>
     <string name="elo_ratings">Classificações ELO</string>
@@ -466,6 +473,17 @@
     <string name="registration_opens_at">Inscrições abrem</string>
     <string name="registration_closes_at">Inscrições fecham</string>
     <string name="past_seasons">Épocas anteriores</string>
+    <string name="season_cadence_title">Calendário de épocas</string>
+    <string name="season_cadence_description">Escolhe como o ano é dividido. As épocas são criadas automaticamente, seguidas, sem intervalos.</string>
+    <string name="season_cadence_manual">Manual</string>
+    <string name="season_cadence_quarterly">Cada trimestre</string>
+    <string name="season_cadence_yearly">Cada ano</string>
+    <string name="season_cadence_league">Liga portuguesa</string>
+    <string name="season_cadence_manual_hint">Cria cada época tu mesmo, com as tuas datas.</string>
+    <string name="season_cadence_quarterly_hint">Jan–Mar, Abr–Jun, Jul–Set, Out–Dez.</string>
+    <string name="season_cadence_yearly_hint">Uma época por ano civil.</string>
+    <string name="season_cadence_league_hint">De agosto a maio, como a liga portuguesa. Junho e julho são a pausa para preparar as equipas.</string>
+    <string name="event_locked">Este evento está protegido por palavra-passe.</string>
     <string name="season_status_registration">Inscrição</string>
     <string name="season_status_active">Ativa</string>
     <string name="season_status_review">Em análise</string>
@@ -560,6 +578,16 @@
     <string name="season_standings">Classificação da época</string>
     <string name="season_standings_players">Jogadores</string>
     <string name="season_standings_crews">Equipas</string>
+    <string name="crew_score_full">Completo</string>
+    <string name="crew_score_half">Metade</string>
+    <string name="crew_score_not_counted">Não contado</string>
+    <string name="crew_rounds_value">%1$s Rondas</string>
+    <string name="crew_rounds_title">Jogos contabilizados / jogos representados</string>
+    <string name="crew_rounds_title_v2">Os seis melhores contam por inteiro, os dois seguintes a meio</string>
+    <string name="crew_rounds_title_v3">Os melhores jogos contam por inteiro, os restantes a meio</string>
+    <string name="crew_balance_summary">Mais forte %1$d · mais fraco %2$d · %3$d de diferença</string>
+    <string name="crew_recommendation_kept">%1$d mantidos da época passada</string>
+    <string name="games_together">%1$d jogos juntos</string>
     <string name="post_game_rank_place">Lugar %1$d</string>
     <string name="post_game_rank_place_move">Lugar %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
@@ -822,6 +850,8 @@
     <string name="story_collect_next_game">Próximo jogo: %1$s</string>
     <string name="story_collect_choose">Escolher quem</string>
     <string name="story_collect_change">Mudar</string>
+    <string name="story_collect_choose_title">Escolher quem recolhe</string>
+    <string name="story_collect_choose_label">Quem recolhe?</string>
     <string name="story_collect_needs_details">Diz como te devem pagar — senão o lembrete não leva link</string>
     <string name="story_collect_no_details">%1$s ainda não disse como pagar</string>
     <string name="story_collect_done_claim">Estás a receber no próximo jogo</string>

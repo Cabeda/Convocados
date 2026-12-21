@@ -408,6 +408,13 @@
     <string name="competitive_rankings_desc">One switch turns on skill ratings, balanced teams, Season Rank, and MVP impact.</string>
     <string name="competitive_settings_locked">Competitive settings are locked while a Season is active.</string>
     <string name="advanced_settings">Advanced</string>
+    <!-- ADR 0018 organizer automation (web copy reused verbatim) -->
+    <string name="auto_confirm_enabled">Confirm regulars automatically</string>
+    <string name="auto_confirm_tooltip">Players who played the last games in a row are confirmed for the next one. A no-show resets it.</string>
+    <string name="auto_confirm_threshold">Games in a row</string>
+    <string name="digest_mode">Send me one daily summary for games I organize, instead of live updates</string>
+    <string name="digest_mode_hint">Applies only to games you organize. Player-activity pushes for those games wait for the summary; kickoff reminders and post-game score prompts are paused. A full game or an open spot still arrives right away.</string>
+    <string name="digest_time">Summary time</string>
     <string name="mvp_voting">MVP voting</string>
     <string name="mvp_elo">MVP ELO</string>
     <string name="elo_ratings">ELO ratings</string>
@@ -513,6 +520,17 @@
     <string name="registration_opens_at">Registration opens</string>
     <string name="registration_closes_at">Registration closes</string>
     <string name="past_seasons">Past seasons</string>
+    <string name="season_cadence_title">Season calendar</string>
+    <string name="season_cadence_description">Pick how the year is divided. Seasons are created for you, back to back, with no gaps.</string>
+    <string name="season_cadence_manual">Manual</string>
+    <string name="season_cadence_quarterly">Every quarter</string>
+    <string name="season_cadence_yearly">Every year</string>
+    <string name="season_cadence_league">Portuguese league</string>
+    <string name="season_cadence_manual_hint">Create each Season yourself, with your own dates.</string>
+    <string name="season_cadence_quarterly_hint">Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec.</string>
+    <string name="season_cadence_yearly_hint">One Season per calendar year.</string>
+    <string name="season_cadence_league_hint">August to May, like the Portuguese league. June and July are the off-season to set up the crews.</string>
+    <string name="event_locked">This event is password-protected.</string>
     <string name="season_status_registration">Registration</string>
     <string name="season_status_active">Active</string>
     <string name="season_status_review">Under review</string>
@@ -607,6 +625,16 @@
     <string name="season_standings">Season standings</string>
     <string name="season_standings_players">Players</string>
     <string name="season_standings_crews">Crews</string>
+    <string name="crew_score_full">Full</string>
+    <string name="crew_score_half">Half</string>
+    <string name="crew_score_not_counted">Not counted</string>
+    <string name="crew_rounds_value">%1$s Rounds</string>
+    <string name="crew_rounds_title">Games counted / games represented</string>
+    <string name="crew_rounds_title_v2">The best six count fully, the next two count half</string>
+    <string name="crew_rounds_title_v3">The best games count fully, the rest count half</string>
+    <string name="crew_balance_summary">Strongest %1$d · weakest %2$d · %3$d apart</string>
+    <string name="crew_recommendation_kept">%1$d kept from last Season</string>
+    <string name="games_together">%1$d games together</string>
     <string name="post_game_rank_place">Place %1$d</string>
     <string name="post_game_rank_place_move">Place %1$d → %2$d</string>
     <string name="story_stakes_you_rp">%1$s RP → %2$s RP</string>
@@ -841,6 +869,8 @@
     <string name="story_collect_next_game">Next game: %1$s</string>
     <string name="story_collect_choose">Choose who</string>
     <string name="story_collect_change">Change</string>
+    <string name="story_collect_choose_title">Choose who collects</string>
+    <string name="story_collect_choose_label">Who collects?</string>
     <string name="story_collect_needs_details">Add how people should pay you — otherwise the reminder has no link</string>
     <string name="story_collect_no_details">%1$s hasn\'t said how to pay yet</string>
     <string name="story_collect_done_claim">You\'re collecting for the next game</string>

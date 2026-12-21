@@ -98,6 +98,47 @@ describe("LeaderboardTables", () => {
     expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
   });
 
+  it("labels the scaled full and half rounds for a season-v3 Season", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: false, credit: 0.5 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Best 3 of 4 Games count fully, the rest count half")).toBeInTheDocument();
+    expect(screen.getByTitle("The best 3 count fully, the next 1 count half")).toBeInTheDocument();
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Crew" })).getByText("4")).toBeInTheDocument();
+  });
+
+  it("labels the dropped and counted Crew chips with the season-v3 full count", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 3, counted: true, credit: 1 },
+      { gameId: "g3", score: 3, counted: true, credit: 1 },
+      { gameId: "g4", score: 1, counted: false, credit: 0.5 },
+      { gameId: "g5", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getAllByTitle("Counts toward the best 3")).toHaveLength(3);
+    expect(screen.getByTitle("Dropped from the best 3")).toBeInTheDocument();
+    expect(screen.getByTitle("Counts at half weight")).toBeInTheDocument();
+  });
+
+  it("keeps the legacy best-six chip tooltips for season-v1", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v1", crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Counts toward the best six")).toBeInTheDocument();
+    expect(screen.getByTitle("Dropped from the best six")).toBeInTheDocument();
+  });
+
   it("explains when no Crew standings exist", () => {
     renderWithTheme(<LeaderboardTables data={{ ...data, crews: [] }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
@@ -112,9 +153,39 @@ describe("LeaderboardTables", () => {
     expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
   });
 
-  it("explains when competitive data is hidden", () => {
-    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+  it("explains when competitive data is hidden for an Event-wide scope", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, scope: { ...data.scope, type: "event", seasonId: null, name: null } }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
     expect(screen.getByText("Competitive standings are hidden for this event.")).toBeInTheDocument();
+  });
+
+  it("still renders the opted-in Season's Crew standings when player detail is hidden", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} showPlayers={false} />);
+    expect(screen.getByText("Player details and per-game stats are hidden for this event.")).toBeInTheDocument();
+    expect(screen.queryByText("Competitive standings are hidden for this event.")).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByText("Red")).toBeInTheDocument();
+  });
+
+  it("keeps the Players tab hidden on the history surface when a Season's detail is hidden", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "Crew" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Player" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the detail-hidden note on a Season with no completed games", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, gamesCount: 0, crews: [] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.getByText("Player details and per-game stats are hidden for this event.")).toBeInTheDocument();
+    expect(screen.getByText("No completed competitive games in this scope.")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
+  });
+
+  it("never shows the detail-hidden note for a fully hidden Event-wide scope", () => {
+    renderWithTheme(<LeaderboardTables data={{ ...data, hidden: true, scope: { ...data.scope, type: "event", seasonId: null, name: null } }} loading={false} selectedScopeId="all" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    expect(screen.queryByText("Player details and per-game stats are hidden for this event.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Crew" })).not.toBeInTheDocument();
   });
 
   it("does not offer cancelled Seasons as a leaderboard scope", () => {
@@ -170,5 +241,15 @@ describe("LeaderboardTables — mobile crew standings", () => {
     expect(screen.getByText(/4\/4/)).toBeInTheDocument();
     // Game score chips still render.
     expect(screen.getByLabelText(/Game scores 1: 3/)).toBeInTheDocument();
+  });
+
+  it("labels the dropped chip with the season-v3 full count on the mobile crew cards", () => {
+    const gameScores = [
+      { gameId: "g1", score: 3, counted: true, credit: 1 },
+      { gameId: "g2", score: 0, counted: false, credit: 0 },
+    ];
+    renderWithTheme(<LeaderboardTables data={{ ...data, ruleVersion: "season-v3", expectedGames: 4, crews: [{ ...data.crews[0], gameScores }] }} loading={false} selectedScopeId="season-1" seasonOptions={[]} onScopeChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Crews" }));
+    expect(screen.getByTitle("Dropped from the best 3")).toBeInTheDocument();
   });
 });

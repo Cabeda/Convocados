@@ -22,8 +22,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -401,27 +399,27 @@ internal fun TennisScoreEditor(
         val tiebreakLabel = stringResource(if (state.isTiebreakScoring) R.string.games else R.string.tiebreak)
         val teamsLabel = stringResource(R.string.teams_title)
         val undoLabel = stringResource(R.string.undo_last_point)
+        // Compact drops both action rows for swipes; outside compact Next,
+        // Tie and Teams keep buttons. Undo has no button in any layout, so
+        // its custom action must exist at every font scale and display size.
+        val gameActions = listOfNotNull(
+            if (compact && state.scoreSets.size < 5) {
+                CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
+            } else {
+                null
+            },
+            if (compact) CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true } else null,
+            if (compact) CustomAccessibilityAction(teamsLabel) { onTeams(); true } else null,
+            CustomAccessibilityAction(undoLabel) { onUndo(); true },
+        )
         Column(
             // Bottom reserve keeps the two action rows clear of the
             // GameClock pill overlay (BottomCenter) on short round screens.
             Modifier.fillMaxSize()
-                // Compact drops both action rows for swipes; expose the same
-                // actions as TalkBack custom actions so they stay reachable
-                // without sighted touch (WCAG 2.5.7 / 4.1.2).
-                .semantics {
-                    if (compact) {
-                        customActions = listOfNotNull(
-                            if (state.scoreSets.size < 5) {
-                                CustomAccessibilityAction(nextSetLabel) { onNextSet(); true }
-                            } else {
-                                null
-                            },
-                            CustomAccessibilityAction(tiebreakLabel) { onToggleTiebreak(); true },
-                            CustomAccessibilityAction(teamsLabel) { onTeams(); true },
-                            CustomAccessibilityAction(undoLabel) { onUndo(); true },
-                        )
-                    }
-                }
+                .gameActionSemantics(
+                    label = stringResource(R.string.score_actions),
+                    actions = gameActions,
+                )
                 .padding(
                     start = 4.dp,
                     end = 4.dp,
@@ -605,10 +603,21 @@ internal fun ScoreEditor(
     val decOne = remember(onDecrementOne) { onDecrementOne }
     val incTwo = remember(onIncrementTwo) { onIncrementTwo }
     val decTwo = remember(onDecrementTwo) { onDecrementTwo }
+    val teamsLabel = stringResource(R.string.teams_title)
+    val undoLabel = stringResource(R.string.undo_last_point)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // Teams and Undo are swipe-only here at every font scale and
+            // display size; give them the same TalkBack anchor as tennis.
+            .gameActionSemantics(
+                label = stringResource(R.string.score_actions),
+                actions = listOf(
+                    CustomAccessibilityAction(teamsLabel) { onTeams(); true },
+                    CustomAccessibilityAction(undoLabel) { onUndo(); true },
+                ),
+            )
             .pointerInput(Unit) {
                 // Swipe up opens Teams; swipe down undoes the last score edit.
                 val threshold = 64.dp.toPx()

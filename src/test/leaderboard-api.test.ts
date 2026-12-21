@@ -1,7 +1,9 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import type { APIContext } from "astro";
 import { prisma } from "~/lib/db.server";
 import { buildAccessCookie, hashPassword } from "~/lib/eventAccess";
 import { GET as getLeaderboard } from "~/pages/api/events/[id]/history/leaderboard/index";
+import { GET as getSeasonDetail } from "~/pages/api/events/[id]/seasons/[seasonId]/index";
 
 function context(eventId: string, query = "") {
   return {
@@ -61,6 +63,109 @@ describe("GET /api/events/:id/history/leaderboard", () => {
     expect(body.gamesCount).toBe(2);
     expect(body.players[0]).toMatchObject({ name: "Alice", points: 4, wins: 1, draws: 1, goalDifference: 2 });
     expect(body.crews[0]).toMatchObject({ name: "Red", points: 4, roundsRepresented: 2 });
+  });
+
+  it("scales the Crew total and exposes expectedGames for a season-v3 Season", async () => {
+    const event = await prisma.event.create({ data: { title: "Scaled League", location: "Pitch", dateTime: new Date("2026-02-01") } });
+    const alice = await prisma.user.create({ data: { id: "scaled-alice", name: "Alice", email: "scaled-alice@test.com" } });
+    const bob = await prisma.user.create({ data: { id: "scaled-bob", name: "Bob", email: "scaled-bob@test.com" } });
+    const alicePlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+    const bobPlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob", userId: bob.id } });
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id,
+        name: "Short League",
+        status: "active",
+        registrationOpensAt: new Date("2026-01-01"),
+        registrationClosesAt: new Date("2026-01-31"),
+        ruleVersion: "season-v3",
+        expectedGames: 4,
+      },
+    });
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: alicePlayer.id, userId: alice.id, crewId: red.id, joinedAt: new Date("2025-12-01") } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: bobPlayer.id, userId: bob.id, joinedAt: new Date("2025-12-01") } });
+    const snapshot = JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Alice", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await prisma.gameHistory.createMany({
+      data: Array.from({ length: 4 }, (_, index) => ({
+        eventId: event.id,
+        dateTime: new Date(`2026-01-0${index + 5}`),
+        status: "played",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        teamsSnapshot: snapshot,
+      })),
+    });
+
+    const response = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.ruleVersion).toBe("season-v3");
+    expect(body.expectedGames).toBe(4);
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 10.5, roundsCounted: 3, roundsRepresented: 4 });
+    expect(body.crews[0].gameScores.filter((entry: { credit: number }) => entry.credit === 0.5)).toHaveLength(1);
+  });
+
+  it("resolves a brand-new v3 Season's null expected count before scoring the leaderboard", async () => {
+    const event = await prisma.event.create({
+      data: {
+        title: "Unfrozen League",
+        location: "Pitch",
+        dateTime: new Date("2026-02-01"),
+        isRecurring: true,
+        recurrenceRule: JSON.stringify({ freq: "daily", interval: 1 }),
+      },
+    });
+    const alice = await prisma.user.create({ data: { id: "unfrozen-alice", name: "Alice", email: "unfrozen-alice@test.com" } });
+    const bob = await prisma.user.create({ data: { id: "unfrozen-bob", name: "Bob", email: "unfrozen-bob@test.com" } });
+    const alicePlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Alice", userId: alice.id } });
+    const bobPlayer = await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Bob", userId: bob.id } });
+    // Created v3 with no expectedGames yet: neither activation nor a Rank visit
+    // has persisted the cadence count. The window is 4 days of a daily Event → 4.
+    const season = await prisma.season.create({
+      data: {
+        eventId: event.id,
+        name: "Short League",
+        status: "active",
+        registrationOpensAt: new Date("2026-01-01"),
+        registrationClosesAt: new Date("2026-01-04"),
+        ruleVersion: "season-v3",
+      },
+    });
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))!.expectedGames).toBeNull();
+    const red = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: alicePlayer.id, userId: alice.id, crewId: red.id, joinedAt: new Date("2025-12-01") } });
+    await prisma.seasonMembership.create({ data: { seasonId: season.id, eventPlayerId: bobPlayer.id, userId: bob.id, joinedAt: new Date("2025-12-01") } });
+    const snapshot = JSON.stringify([
+      { team: "Ninjas", players: [{ name: "Alice", order: 0 }] },
+      { team: "Gunas", players: [{ name: "Bob", order: 0 }] },
+    ]);
+    await prisma.gameHistory.createMany({
+      data: Array.from({ length: 4 }, (_, index) => ({
+        eventId: event.id,
+        dateTime: new Date(`2026-01-0${index + 1}T18:00:00Z`),
+        status: "played",
+        scoreOne: 1,
+        scoreTwo: 0,
+        teamOneName: "Ninjas",
+        teamTwoName: "Gunas",
+        teamsSnapshot: snapshot,
+      })),
+    });
+
+    const response = await getLeaderboard(context(event.id, `?seasonId=${season.id}`));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    // The leaderboard must use the same cadence-resolved 3+1 window as the Rank
+    // table — not the 6+2 fallback a null count would otherwise select.
+    expect(body.expectedGames).toBe(4);
+    expect(body.crews[0]).toMatchObject({ name: "Red", points: 10.5, roundsCounted: 3, roundsRepresented: 4 });
+    expect(body.crews[0].gameScores.filter((entry: { credit: number }) => entry.credit === 0.5)).toHaveLength(1);
   });
 
   it("counts period games for a retroactive Season whose members joined after the games", async () => {
@@ -432,12 +537,96 @@ describe("GET /api/events/:id/history/leaderboard", () => {
       votes.mockRestore();
     });
 
-    it("keeps scores, goals and per-game data hidden when competitive data is hidden", async () => {
+    it("keeps opted-in Season Crew standings visible but hides individual detail when competitive data is hidden", async () => {
       const { event, season, g1 } = await seedSeasonWithStats();
       await prisma.matchEvent.create({ data: { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "Alice" } });
+      const crew = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+      await prisma.seasonMembership.updateMany({ where: { seasonId: season.id }, data: { crewId: crew.id } });
       await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
-      const body = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
-      expect(body).toMatchObject({ hidden: true, players: [], crews: [] });
+
+      const events = vi.spyOn(prisma.matchEvent, "findMany");
+      const votes = vi.spyOn(prisma.mvpVote, "findMany");
+      const explicit = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      const auto = await (await getLeaderboard(context(event.id))).json();
+      events.mockRestore();
+      votes.mockRestore();
+
+      for (const body of [explicit, auto]) {
+        expect(body).toMatchObject({ hidden: true, players: [], gamesCount: 2 });
+        expect(body.scope).toMatchObject({ type: "season", seasonId: season.id, name: "Stats League" });
+        expect(body.crews).toHaveLength(1);
+        expect(body.crews[0]).toMatchObject({ name: "Red", roundsRepresented: 2 });
+        expect(body.crews[0].gameScores).toHaveLength(2);
+      }
+      // No individual goals/assists/MVP query runs for a reader limited to the
+      // Crew table — hiding detail is not just deleting it from the response.
+      expect(events).not.toHaveBeenCalled();
+      expect(votes).not.toHaveBeenCalled();
+    });
+
+    it("fully hides event-wide standings when competitive data is hidden", async () => {
+      const { event } = await seedSeasonWithStats();
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+      const body = await (await getLeaderboard(context(event.id, "?seasonId=all"))).json();
+      expect(body).toMatchObject({ hidden: true, scope: { type: "event", seasonId: null }, players: [], crews: [], gamesCount: 0 });
+    });
+
+    it("restores individual detail when the flag is switched back on", async () => {
+      const { event, season } = await seedSeasonWithStats();
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+      const hidden = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      expect(hidden).toMatchObject({ hidden: true, players: [] });
+
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: true } });
+      const shown = await (await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).json();
+      expect(shown.hidden).toBeUndefined();
+      expect(shown.players.map((player: { name: string }) => player.name)).toEqual(expect.arrayContaining(["Alice", "Bob"]));
+    });
+
+    it("keeps full detail for the Event owner with the flag off", async () => {
+      const { event, season, g1 } = await seedSeasonWithStats();
+      await prisma.matchEvent.create({ data: { gameHistoryId: g1.id, type: "goal", team: "one", scorerName: "Alice" } });
+      const owner = await prisma.user.create({ data: { id: "hidden-owner", name: "Owner", email: "hidden-owner@test.com" } });
+      const app = await prisma.oauthClient.create({ data: { id: crypto.randomUUID(), name: "Hidden test", clientId: crypto.randomUUID(), redirectUris: "", type: "web" } });
+      await prisma.oauthAccessToken.create({ data: { id: crypto.randomUUID(), token: "hidden-owner-token", clientId: app.clientId, userId: owner.id, scopes: "read" } });
+      await prisma.event.update({ where: { id: event.id }, data: { ownerId: owner.id, showCompetitiveData: false } });
+
+      const response = await getLeaderboard({
+        params: { id: event.id },
+        request: new Request(`http://localhost/api/events/${event.id}/history/leaderboard?seasonId=${season.id}`, {
+          headers: { authorization: "Bearer hidden-owner-token" },
+        }),
+      } as unknown as APIContext);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.hidden).toBeUndefined();
+      expect(body.players.find((player: { name: string }) => player.name === "Alice")).toMatchObject({ goals: 1 });
+    });
+
+    it("embeds visible Crew standings in the Season detail payload with the flag off", async () => {
+      const { event, season } = await seedSeasonWithStats();
+      const crew = await prisma.crew.create({ data: { seasonId: season.id, name: "Red", sortOrder: 0 } });
+      await prisma.seasonMembership.updateMany({ where: { seasonId: season.id }, data: { crewId: crew.id } });
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+
+      const response = await getSeasonDetail({
+        params: { id: event.id, seasonId: season.id },
+        request: new Request(`http://localhost/api/events/${event.id}/seasons/${season.id}`),
+      } as unknown as APIContext);
+      expect(response.status).toBe(200);
+      const detail = (await response.json()).season;
+      expect(detail.leaderboard).toMatchObject({ hidden: true, players: [], gamesCount: 2 });
+      expect(detail.leaderboard.scope).toMatchObject({ type: "season", seasonId: season.id });
+      expect(detail.leaderboard.crews[0]).toMatchObject({ name: "Red" });
+    });
+
+    it("still 404s for unknown and cancelled Seasons when competitive data is hidden", async () => {
+      const { event, season } = await seedSeasonWithStats();
+      await prisma.event.update({ where: { id: event.id }, data: { showCompetitiveData: false } });
+      expect((await getLeaderboard(context(event.id, "?seasonId=does-not-exist"))).status).toBe(404);
+
+      await prisma.season.update({ where: { id: season.id }, data: { status: "cancelled", cancelledAt: new Date() } });
+      expect((await getLeaderboard(context(event.id, `?seasonId=${season.id}`))).status).toBe(404);
     });
   });
 });

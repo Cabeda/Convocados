@@ -281,6 +281,85 @@ describe("getStakesPreview (server assembly)", () => {
     expect(preview!.scenarios).toEqual([]);
   });
 
+  it("keeps the stakes card open at the seventh game of a legacy season-v1 Season", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { ruleVersion: "season-v1" },
+    });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (let i = 0; i < 7; i++) {
+      const day = String(i + 2).padStart(2, "0");
+      await seedPlayedGame(event.id, `2026-01-${day}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    // v1 is best-six-of-eight: the best six can still change, and the
+    // all-games tie-break still moves, through games 7 and 8.
+    expect(preview!.roundsCounted).toBe(7);
+    expect(preview!.roundAvailable).toBe(true);
+    expect(preview!.scenarios).toHaveLength(3);
+  });
+
+  it("closes the round gate at the Season's scaled window, not the pilot's eight", async () => {
+    const { event, season } = await seedSeason();
+    await prisma.season.update({
+      where: { id: season.id },
+      data: { ruleVersion: "season-v3", expectedGames: 4 },
+    });
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    const at = new Date("2026-02-15T18:00:00Z");
+
+    for (let i = 0; i < 3; i++) {
+      await seedPlayedGame(event.id, `2026-01-${String(i + 2).padStart(2, "0")}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+    const before = await getStakesPreview(event.id, at, { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana");
+    expect(before!.roundsCounted).toBe(3);
+    expect(before!.roundAvailable).toBe(true);
+    expect(before!.scenarios).toHaveLength(3);
+
+    await seedPlayedGame(event.id, "2026-01-05T18:00:00Z", ["Ana"], ["Rival"]);
+    const after = await getStakesPreview(event.id, at, { teamOne: ["Ana"], teamTwo: ["Rival"] }, "Ana");
+    expect(after!.roundsCounted).toBe(4);
+    expect(after!.roundAvailable).toBe(false);
+    expect(after!.scenarios).toEqual([]);
+  });
+
+  it("closes the Stakes gate at the resolved cadence of a brand-new v3 Season with no persisted count", async () => {
+    const { event, season } = await seedSeason();
+    // A v3 Season is stamped at creation with no expectedGames; the cadence
+    // (monthly over this window) resolves to four but is not persisted yet.
+    await prisma.event.update({
+      where: { id: event.id },
+      data: { isRecurring: true, recurrenceRule: JSON.stringify({ freq: "monthly", interval: 1 }) },
+    });
+    await prisma.season.update({ where: { id: season.id }, data: { ruleVersion: "season-v3" } });
+    expect((await prisma.season.findUnique({ where: { id: season.id } }))!.expectedGames).toBeNull();
+    await seedMembers(event.id, season.id, [{ name: "Ana", crew: "Sharks" }]);
+    for (const day of [2, 3, 4, 5]) {
+      await seedPlayedGame(event.id, `2026-01-${String(day).padStart(2, "0")}T18:00:00Z`, ["Ana"], ["Rival"]);
+    }
+
+    const preview = await getStakesPreview(
+      event.id,
+      new Date("2026-02-15T18:00:00Z"),
+      { teamOne: ["Ana"], teamTwo: ["Rival"] },
+      "Ana",
+    );
+
+    // The projection and the gate must use the same resolved 3+1 window as the
+    // Rank table; a raw null count would leave the gate at the 6+2 fallback's 8.
+    expect(preview!.roundsCounted).toBe(4);
+    expect(preview!.roundAvailable).toBe(false);
+    expect(preview!.scenarios).toEqual([]);
+  });
+
   it("returns null when no active Season covers the Game", async () => {
     const { event } = await seedSeason({ active: false });
     const preview = await getStakesPreview(event.id, GAME_DATE, { teamOne: ["Ana"], teamTwo: ["Bia"] }, "Ana");

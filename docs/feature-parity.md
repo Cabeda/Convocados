@@ -137,7 +137,7 @@
 | Recalculate Elo | ✅ | ✅ | ❌ |
 | Manual Rating | ✅ | ✅ | ❌ |
 | Know Player Seeding | ✅ | ✅ | ❌ |
-| Know Player Event Card | ✅ | ❌ | ❌ |
+| Know Player Event Card | ✅ | ✅ | ❌ |
 
 ### Payments
 
@@ -162,7 +162,7 @@
 | Toggle Visibility | ✅ | ✅ | ❌ |
 | Toggle Elo | ✅ | ✅ | ❌ |
 | Hide Elo In Teams | ✅ | ✅ | ❌ |
-| Auto Confirm Regulars | ✅ | ❌ | ❌ |
+| Auto Confirm Regulars | ✅ | ✅ | ❌ |
 | Split Costs Toggle | ✅ | ✅ | ❌ |
 | Password Protection | ✅ | ✅ | ❌ |
 | Archive Event | ✅ | ✅ | ❌ |
@@ -185,7 +185,7 @@
 | Fcm Push | ❌ | ✅ | ❌ |
 | In App Feed | ✅ | ✅ | ❌ |
 | Notification Preferences | ✅ | ✅ | ❌ |
-| Organizer Digest | ✅ | ❌ | ❌ |
+| Organizer Digest | ✅ | ✅ | ❌ |
 
 ### Sharing
 

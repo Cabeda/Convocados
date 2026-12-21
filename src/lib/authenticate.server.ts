@@ -101,7 +101,9 @@ export async function authenticateRequest(
     }) ?? await prisma.oauthAccessToken.findUnique({
       where: { token },
     });
-    if (oauthToken && oauthToken.userId && (!oauthToken.expiresAt || oauthToken.expiresAt > new Date())) {
+    // A revoked token stays in the table for audit (#2324) and must no longer
+    // authenticate API calls after a web sign-out or password change.
+    if (oauthToken && oauthToken.userId && !oauthToken.revoked && (!oauthToken.expiresAt || oauthToken.expiresAt > new Date())) {
       return {
         userId: oauthToken.userId,
         scopes: parseStoredScopes(oauthToken.scopes),

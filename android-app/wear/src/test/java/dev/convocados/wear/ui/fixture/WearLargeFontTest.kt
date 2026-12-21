@@ -3,10 +3,12 @@ package dev.convocados.wear.ui.fixture
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -183,6 +185,8 @@ class WearLargeFontTest {
                 onDecrementTwo = { calls += "dec2" },
                 onNextSet = { calls += "next" },
                 onToggleTiebreak = { calls += "tiebreak" },
+                onEnd = { calls += "end" },
+                onSave = { calls += "save" },
             )
         }
         // The compact layout the swipes supplement: the Next/Tie buttons stay
@@ -192,10 +196,92 @@ class WearLargeFontTest {
         assertText("Next")
         assertText("Tie")
         assertText("↑ End · ↓ Save")
-        assertCustomActions("Next set", "Tiebreak", "End game", "Save game")
+        assertCustomActionsFire(
+            calls,
+            "Next set" to "next",
+            "Tiebreak" to "tiebreak",
+            "End game" to "end",
+            "Save game" to "save",
+        )
+        calls.clear()
         composeRule.onRoot().performTouchInput { swipeLeft() }
         composeRule.onRoot().performTouchInput { swipeRight() }
         assertEquals(listOf("next", "tiebreak"), calls)
+    }
+
+    /** End/Save had no custom actions at the default font — only swipes. */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun quickTennisDefaultFontEndSaveReachable() {
+        val calls = mutableListOf<String>()
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                QuickScoreContent(
+                    state = WearFixtures.quickTennis,
+                    nowOverride = WearFixtures.now,
+                    onIncrementOne = {},
+                    onIncrementTwo = {},
+                    onDecrementOne = {},
+                    onDecrementTwo = {},
+                    onNextSet = {},
+                    onToggleTiebreak = {},
+                    onEnd = { calls += "end" },
+                    onSave = { calls += "save" },
+                )
+            }
+        }
+        assertCustomActionsFire(calls, "End game" to "end", "Save game" to "save")
+    }
+
+    /** The non-structured quick editor had no TalkBack actions at all. */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-notround")
+    fun quickStandardEndSaveReachable() {
+        val calls = mutableListOf<String>()
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                QuickScoreContent(
+                    state = WearFixtures.quickScore,
+                    nowOverride = WearFixtures.now,
+                    onIncrementOne = {},
+                    onIncrementTwo = {},
+                    onDecrementOne = {},
+                    onDecrementTwo = {},
+                    onNextSet = {},
+                    onToggleTiebreak = {},
+                    onEnd = { calls += "end" },
+                    onSave = { calls += "save" },
+                )
+            }
+        }
+        assertCustomActionsFire(calls, "End game" to "end", "Save game" to "save")
+    }
+
+    /** Outside compact the live tennis editor's Undo was swipe-only. */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun tennisDefaultFontUndoReachable() {
+        val calls = mutableListOf<String>()
+        composeRule.setContent { ConvocadosWearTheme { tennis(onUndo = { calls += "undo" }) } }
+        assertCustomActionsFire(calls, "Undo" to "undo")
+    }
+
+    /** The football editor's Teams/Undo were swipe-only everywhere. */
+    @Test
+    @Config(qualifiers = "w390dp-h390dp-round")
+    fun footballSwipeActionsReachable() {
+        val calls = mutableListOf<String>()
+        composeRule.setContent {
+            ConvocadosWearTheme {
+                ScoreFixtureContent(
+                    state = WearFixtures.liveScore,
+                    now = WearFixtures.now,
+                    onTeams = { calls += "teams" },
+                    onUndo = { calls += "undo" },
+                )
+            }
+        }
+        assertCustomActionsFire(calls, "Teams" to "teams", "Undo" to "undo")
     }
 
     /** The smallest display the app ships on keeps the full screen at 2x. */
@@ -342,22 +428,46 @@ class WearLargeFontTest {
         )
     }
 
-    /** Some node must expose every label as a TalkBack custom action. */
-    private fun assertCustomActions(vararg labels: String) {
-        val exposed = composeRule.onAllNodes(
-            SemanticsMatcher("any node") { true },
-            useUnmergedTree = true,
-        ).fetchSemanticsNodes()
-            .flatMap { node ->
-                node.config.mapNotNull { it.value as? List<*> }
-                    .flatten()
-                    .filterIsInstance<CustomAccessibilityAction>()
-                    .map { it.label }
-            }
-        for (label in labels) {
+    /**
+     * A merged-tree TalkBack anchor must expose every action *and* invoking it
+     * must reach the callback. The old unmerged label scan passed even when the
+     * node had no role/click and TalkBack could never land on or activate it.
+     */
+    private fun assertCustomActionsFire(
+        calls: List<String>,
+        vararg expected: Pair<String, String>,
+    ) {
+        val labels = expected.map { it.first }
+        val anchor = composeRule.onNode(
+            SemanticsMatcher("TalkBack anchor with ${labels.joinToString()}") { node ->
+                node.config.getOrNull(SemanticsActions.CustomActions)
+                    ?.map { it.label }
+                    ?.containsAll(labels) == true
+            },
+        )
+        // The node hosting the actions must itself be a focusable TalkBack stop:
+        // a bare customActions carrier has no role or click, so TalkBack never
+        // lands on it and the swipes stay gesture-only. This is the exact gap
+        // PR #2436 replaced a test for: deleting role/onClick from
+        // gameActionSemantics must turn these two assertions red.
+        anchor.assert(hasClickAction())
+        anchor.assert(
+            SemanticsMatcher("TalkBack anchor has Role.Button") { node ->
+                node.config.getOrNull(SemanticsProperties.Role) == Role.Button
+            },
+        )
+        val actions = anchor.fetchSemanticsNode().config
+            .getOrNull(SemanticsActions.CustomActions)
+            .orEmpty()
+        for ((label, call) in expected) {
+            val action = actions.firstOrNull { it.label == label }
+                ?: throw AssertionError(
+                    "custom action \"$label\" not found on anchor (found ${actions.map { it.label }})",
+                )
+            assertTrue("custom action \"$label\" returned false", action.action())
             assertTrue(
-                "custom action \"$label\" not exposed (found $exposed)",
-                label in exposed,
+                "custom action \"$label\" did not call $call (calls=$calls)",
+                call in calls,
             )
         }
     }

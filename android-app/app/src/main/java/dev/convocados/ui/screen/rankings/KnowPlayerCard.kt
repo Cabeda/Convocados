@@ -4,7 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,9 +48,17 @@ import coil3.compose.SubcomposeAsyncImage
 import dev.convocados.R
 import dev.convocados.data.api.KnowPlayerNext
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /** Drag distance (dp) before a swipe commits; below it the card springs back. */
 private val SwipeThreshold = 90.dp
+
+/**
+ * A drag past this many px is classified by direction. A clearly vertical one
+ * (|dy| > this and |dy| > |dx|) is yielded — never consumed — so a scrolling
+ * parent (the event page) can act, mirroring web's `touchAction: pan-y`.
+ */
+private const val DirectionSlopPx = 12f
 
 private fun initials(name: String): String =
     name.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2)
@@ -128,8 +137,8 @@ private fun SwipeBadge(label: String, alphaFraction: Float, modifier: Modifier =
 /**
  * The swipe deck: the newcomer's card on top of the anchor's. Drag right/left
  * to call the winner — the same vocabulary as the web deck; vertical drags
- * never vote (they are scrolls on web, springs-back here). The name buttons
- * below always stay as the non-gesture path.
+ * never vote (they scroll a parent like web, or spring back where none exists).
+ * The name buttons below always stay as the non-gesture path.
  */
 @Composable
 fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Unit) {
@@ -176,19 +185,38 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
                         rotationZ = x.value / 14f
                     }
                     .pointerInput(candidate, anchor, busy) {
-                        detectDragGestures(
-                            onDrag = { change, delta ->
-                                change.consume()
-                                if (!busy) {
-                                    scope.launch {
-                                        x.snapTo(x.value + delta.x)
-                                        y.snapTo(y.value + delta.y)
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            var previous = down.position
+                            var decided = false
+                            var vertical = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val total = change.position - down.position
+                                if (!decided && (abs(total.x) > DirectionSlopPx || abs(total.y) > DirectionSlopPx)) {
+                                    decided = true
+                                    // A clearly vertical drag is the page scrolling (web:
+                                    // touchAction pan-y). Yield it: do not consume, so the
+                                    // parent can scroll, and never follow or vote on it.
+                                    vertical = abs(total.y) > DirectionSlopPx && abs(total.y) > abs(total.x)
+                                }
+                                if (decided && !vertical) {
+                                    change.consume()
+                                    if (!busy) {
+                                        val delta = change.position - previous
+                                        scope.launch {
+                                            x.snapTo(x.value + delta.x)
+                                            y.snapTo(y.value + delta.y)
+                                        }
                                     }
                                 }
-                            },
-                            onDragEnd = {
+                                previous = change.position
+                            }
+                            if (decided && !vertical) {
                                 val dx = x.value
-                                // Horizontal only, like web: a vertical release springs back.
+                                // Horizontal only, like web: a sub-threshold drag springs back.
                                 val choice = when {
                                     dx > thresholdPx -> "candidate"
                                     dx < -thresholdPx -> "anchor"
@@ -199,14 +227,8 @@ fun KnowPlayerDeck(next: KnowPlayerNext, busy: Boolean, onAnswer: (String) -> Un
                                     x.animateTo(0f, tween(180))
                                     y.animateTo(0f, tween(180))
                                 }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    x.animateTo(0f, tween(180))
-                                    y.animateTo(0f, tween(180))
-                                }
-                            },
-                        )
+                            }
+                        }
                     },
             ) {
                 PlayerCardFace(name = candidate, imageUrl = next.candidateImageUrl, modifier = Modifier.fillMaxSize())

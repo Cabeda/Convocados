@@ -99,7 +99,7 @@ describe("notification response contracts", () => {
 
     // ADR 0018: the no-row branch answers the digest time column default too,
     // so both branches return the same shape.
-    expect(Object.keys(defaultsBody).sort()).toEqual([...Object.keys(DEFAULTS), "userId", "digestTime"].sort());
+    expect(Object.keys(defaultsBody).sort()).toEqual([...Object.keys(DEFAULTS), "userId", "digestTime", "digestTimezone"].sort());
     for (const field of Object.keys(defaultsBody)) expect(get.properties?.[field], `GET schema must declare ${field}`).toBeDefined();
     for (const field of required(get)) expect(defaultsBody).toHaveProperty(field);
     for (const field of Object.keys(DEFAULTS)) expect(required(get)).toContain(field);

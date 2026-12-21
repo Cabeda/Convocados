@@ -153,8 +153,8 @@ rankings:
     manual-rating: { web: true, android: true, wearos: false }
     # Same gesture vocabulary on both decks: horizontal swipe + buttons; vertical drags never vote.
     know-player-seeding: { web: true, android: true, wearos: false }
-    # Participant card on the event page; Android admins seed from the Rankings deck today — https://github.com/Cabeda/Convocados/issues/2296
-    know-player-event-card: { web: true, android: false, wearos: false }
+    # Participant card on the event page and post-add offer; Wear has no affordance — https://github.com/Cabeda/Convocados/issues/2296
+    know-player-event-card: { web: true, android: true, wearos: false }
 
 attendance:
   web: true
@@ -191,7 +191,7 @@ event-settings:
     toggle-elo: { web: true, android: true, wearos: false }
     hide-elo-in-teams: { web: true, android: true, wearos: false }
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/2302
-    auto-confirm-regulars: { web: true, android: false, wearos: false }
+    auto-confirm-regulars: { web: true, android: true, wearos: false }
     split-costs-toggle: { web: true, android: true, wearos: false }
     password-protection: { web: true, android: true, wearos: false }
     archive-event: { web: true, android: true, wearos: false }
@@ -222,7 +222,7 @@ notifications:
     in-app-feed: { web: true, android: true, wearos: false }
     notification-preferences: { web: true, android: true, wearos: false }
     # The manifest has no note field, so the follow-up is named here: https://github.com/Cabeda/Convocados/issues/2302
-    organizer-digest: { web: true, android: false, wearos: false }
+    organizer-digest: { web: true, android: true, wearos: false }
 
 sharing:
   web: true

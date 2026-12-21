@@ -123,6 +123,25 @@ describe("authenticateRequest", () => {
       expect(ctx).toBeNull();
     });
 
+    it("rejects a revoked OAuth token (#2324)", async () => {
+      await prisma.oauthAccessToken.create({
+        data: {
+          id: crypto.randomUUID(),
+          token: "revoked_oauth_token",
+          expiresAt: new Date(Date.now() + 3600_000),
+          clientId: "auth-mw-oauth-client",
+          userId: "auth-mw-test-user-1",
+          scopes: "openid",
+          revoked: new Date(),
+        },
+      });
+
+      const ctx = await authenticateRequest(
+        makeRequest({ authorization: "Bearer revoked_oauth_token" }),
+      );
+      expect(ctx).toBeNull();
+    });
+
     it("rejects an unknown bearer token", async () => {
       const ctx = await authenticateRequest(
         makeRequest({ authorization: "Bearer unknown_token_xyz" }),
