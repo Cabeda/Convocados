@@ -7,6 +7,7 @@ import {
   FormControlLabel, Switch, FormControl, Select, MenuItem, InputLabel,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Alert,
 } from "@mui/material";
+import type { SxProps, Theme } from "@mui/material/styles";
 import SportsIcon from "@mui/icons-material/Sports";
 import GridViewIcon from "@mui/icons-material/GridView";
 import TableRowsIcon from "@mui/icons-material/TableRows";
@@ -84,6 +85,18 @@ function CardView({ events, locale, t }: {
 
 // ── Table view ────────────────────────────────────────────────────────────────
 
+// The page's maxWidth="md" Container caps the table near 840px. Compact cells,
+// wrapping kickoff (with its short timezone token) and responsive column
+// visibility keep the Join action on screen at 390px and 1440px with no
+// horizontal scrolling. CSS display (not conditional rendering) keeps every
+// cell in the DOM for table semantics and existing tests.
+const wrapChipSx: SxProps<Theme> = {
+  height: "auto",
+  whiteSpace: "normal",
+  "& .MuiChip-label": { whiteSpace: "normal", overflow: "visible", py: 0.25 },
+  "& .MuiChip-icon": { ml: 1 },
+};
+
 function TableView({ events, locale, t }: {
   events: PublicEvent[];
   locale: Locale;
@@ -91,16 +104,16 @@ function TableView({ events, locale, t }: {
 }) {
   return (
     <TableContainer component={Paper} variant="outlined" role="region" aria-label={t("viewTable")} tabIndex={0}>
-      <Table size="small">
+      <Table size="small" sx={{ "& th, & td": { px: 1 } }}>
         <TableHead>
           <TableRow>
             <TableCell sx={{ fontWeight: 700 }}>{t("tableTitle")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tableSport")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tableLocation")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tableDateTime")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tablePlayers")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tableStatus")}</TableCell>
-            <TableCell sx={{ fontWeight: 700 }}>{t("tableType")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, display: { xs: "none", sm: "table-cell" } }}>{t("tableSport")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, display: { xs: "none", md: "table-cell" } }}>{t("tableLocation")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, minWidth: 140 }}>{t("tableDateTime")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, display: { xs: "none", sm: "table-cell" } }}>{t("tablePlayers")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, display: { xs: "none", sm: "table-cell" } }}>{t("tableStatus")}</TableCell>
+            <TableCell sx={{ fontWeight: 700, display: { xs: "none", md: "table-cell" } }}>{t("tableType")}</TableCell>
             <TableCell />
           </TableRow>
         </TableHead>
@@ -113,49 +126,49 @@ function TableView({ events, locale, t }: {
             return (
               <TableRow key={ev.id} hover>
                 <TableCell>
-                  <Typography variant="body2" fontWeight={600} noWrap>
+                  <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>
                     {ev.title}
                   </Typography>
                 </TableCell>
-                <TableCell>
-                  <Typography variant="body2" noWrap>
+                <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>
+                  <Typography variant="body2">
                     {t(sportPreset.labelKey as Parameters<typeof t>[0])}
                   </Typography>
                 </TableCell>
-                <TableCell>
-                  <Typography variant="body2" color="text.secondary" noWrap>
+                <TableCell sx={{ display: { xs: "none", md: "table-cell" } }}>
+                  <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
                     {ev.location || "—"}
                   </Typography>
                 </TableCell>
-                <TableCell>
-                  <Typography variant="body2" color="text.secondary" noWrap>
+                <TableCell sx={{ minWidth: 140 }}>
+                  <Typography variant="body2" color="text.secondary">
                     {formatDateInTz(date, locale, ev.timezone || "UTC", {
                       weekday: "short", month: "short", day: "numeric",
                       hour: "2-digit", minute: "2-digit", timeZoneName: "short",
                     })}
                   </Typography>
                 </TableCell>
-                <TableCell>
+                <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>
                   <Typography variant="body2">
                     {ev.playerCount}/{ev.maxPlayers}
                   </Typography>
                 </TableCell>
-                <TableCell>
+                <TableCell sx={{ display: { xs: "none", sm: "table-cell" } }}>
                   {isFull ? (
-                    <Chip label={t("full")} size="small" color="error" />
+                    <Chip label={t("full")} size="small" color="error" sx={wrapChipSx} />
                   ) : (
-                    <Chip label={t("spotsLeft", { n: ev.spotsLeft })} size="small" color="success" />
+                    <Chip label={t("spotsLeft", { n: ev.spotsLeft })} size="small" color="success" sx={wrapChipSx} />
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell sx={{ display: { xs: "none", md: "table-cell" } }}>
                   {ev.isRecurring ? (
-                    <Chip icon={<EventRepeatIcon />} label={recurrenceDesc ?? t("recurring")} size="small" color="secondary" variant="outlined" />
+                    <Chip icon={<EventRepeatIcon />} label={recurrenceDesc ?? t("recurring")} size="small" color="secondary" variant="outlined" sx={wrapChipSx} />
                   ) : (
                     <Typography variant="body2" color="text.secondary">{t("oneOff")}</Typography>
                   )}
                 </TableCell>
                 <TableCell>
-                  <Button size="small" variant="contained" href={`/events/${ev.id}`} sx={{ borderRadius: 2 }}>
+                  <Button size="small" variant="contained" href={`/events/${ev.id}`} sx={{ borderRadius: 2, px: 1.5, minWidth: 0 }}>
                     {t("joinGame")}
                   </Button>
                 </TableCell>

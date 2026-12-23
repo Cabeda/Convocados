@@ -315,4 +315,30 @@ describe("PublicGamesPage", () => {
     expect(cells[3]?.textContent).toContain(zoneName);
   });
 
+  it("wraps the table kickoff and keeps the Join action in the last cell (#2501)", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: [aucklandEvent], nextCursor: null, hasMore: false }),
+    });
+
+    window.history.replaceState(null, "", `${window.location.pathname}?view=table`);
+    renderWithTheme(<PublicGamesPage />);
+
+    const row = await screen.findByText("Auckland Kickoff").then((title) => title.closest("tr"));
+    expect(row).not.toBeNull();
+    const cells = row!.querySelectorAll("td");
+    expect(cells).toHaveLength(8);
+
+    // A noWrap Typography clips the short timezone token in the ~840px table card.
+    const kickoff = cells[3]!.querySelector("p");
+    expect(kickoff).not.toBeNull();
+    expect(kickoff!.className).not.toContain("MuiTypography-noWrap");
+    expect(kickoff!.textContent).toBe(expectedKickoff().text);
+
+    const join = cells[7]!.querySelector("a");
+    expect(join).not.toBeNull();
+    expect(join!.getAttribute("href")).toBe(`/events/${aucklandEvent.id}`);
+    expect(join!.textContent).toMatch(/^Join$/i);
+  });
+
 });
