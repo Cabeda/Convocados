@@ -32,6 +32,7 @@ import { setEventCost } from "../eventCost.server";
 import { claimPlayer as claimPlayerFn } from "../claimPlayer.server";
 import { applyNoShowTransition } from "../priority.server";
 import { lineupLocked, LINEUP_LOCKED_MESSAGE } from "../lineupLock.server";
+import { isBannedFromEvent } from "../eventAuthz.server";
 
 /**
  * MCP write tools (V1.5). All mutations reuse the same server-side libs as
@@ -91,6 +92,17 @@ async function requireEventAccess(ctx: AuthContext, eventId: string) {
     }
   }
   return event;
+}
+
+/**
+ * Ban seam for self-service MCP entry paths (rsvp, follow, claim). Mirrors the
+ * REST routes' 403 EVENT_BANNED so a ban cannot be reopened with a read:events
+ * token or a session cookie.
+ */
+async function assertNotBannedFromEvent(eventId: string, userId: string) {
+  if (await isBannedFromEvent(eventId, userId)) {
+    throw new McpError("This account is banned from this event.", -32001, 403, { code: "EVENT_BANNED" });
+  }
 }
 
 async function addPlayer(args: Record<string, unknown>, ctx: AuthContext) {
@@ -569,6 +581,9 @@ async function rsvp(args: Record<string, unknown>, ctx: AuthContext) {
     select: { id: true, dateTime: true, title: true },
   });
   if (!event) throw new McpError("Game not found", -32001, 404);
+  // A banned account may still decline (leaving semantics), but must not signal
+  // attendance — mirrors POST /api/events/[id]/rsvp.
+  if (status !== "no") await assertNotBannedFromEvent(eventId, ctx.userId);
   if (event.dateTime.getTime() <= Date.now()) {
     throw new McpError("The game has already started.", -32001, 409);
   }
@@ -616,6 +631,7 @@ async function followEvent(args: Record<string, unknown>, ctx: AuthContext) {
   if (!eventId) throw new McpError("eventId required", -32602, 400);
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true } });
   if (!event) throw new McpError("Game not found", -32001, 404);
+  await assertNotBannedFromEvent(eventId, ctx.userId);
 
   const follow = await prisma.eventFollow.upsert({
     where: { eventId_userId: { eventId, userId: ctx.userId } },
@@ -833,6 +849,7 @@ async function claimPlayer(args: Record<string, unknown>, ctx: AuthContext) {
   const playerId = args.playerId as string | undefined;
   if (!eventId) throw new McpError("eventId required", -32602, 400);
   if (!playerId) throw new McpError("playerId required", -32602, 400);
+  await assertNotBannedFromEvent(eventId, ctx.userId);
 
   const user = await prisma.user.findUnique({
     where: { id: ctx.userId },

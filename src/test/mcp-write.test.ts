@@ -78,6 +78,7 @@ beforeEach(async () => {
   await prisma.teamResult.deleteMany();
   await prisma.player.deleteMany();
   await prisma.eventAdmin.deleteMany();
+  await prisma.eventBan.deleteMany();
   await prisma.game.deleteMany();
   await prisma.event.deleteMany();
   await prisma.$executeRawUnsafe("DELETE FROM oauthAccessToken");
@@ -1412,5 +1413,87 @@ describe("MCP write tools — rsvp", () => {
     const event = await createEvent(owner.id);
     mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" });
     expect((await POST(ctx(callTool("convocados_rsvp", { eventId: event.id, status: "yes" })))).status).toBe(403);
+  });
+});
+
+describe("MCP write tools — event ban enforcement", () => {
+  async function seedBannedCaller() {
+    const owner = await createOwner();
+    const banned = await prisma.user.create({
+      data: {
+        id: `mcpw-${crypto.randomUUID().slice(0, 8)}`,
+        name: "Banned",
+        email: `mcpw-${crypto.randomUUID().slice(0, 8)}@test.com`,
+        emailVerified: true,
+      },
+    });
+    const event = await createEvent(owner.id);
+    await prisma.eventBan.create({ data: { eventId: event.id, userId: banned.id } });
+    mockAuth.mockResolvedValue({ userId: banned.id, scopes: ["read:events"], authMethod: "oauth", clientId: "c1" });
+    return { owner, banned, event };
+  }
+
+  async function expectBanned(res: Response) {
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as {
+      error?: { message?: string; data?: unknown };
+    };
+    expect(body.error?.message).toBe("This account is banned from this event.");
+    expect(body.error?.data).toEqual({ code: "EVENT_BANNED" });
+  }
+
+  it("rejects a banned caller's attendance RSVPs but allows 'no' (leave semantics)", async () => {
+    const { banned, event } = await seedBannedCaller();
+
+    await expectBanned(await POST(ctx(callTool("convocados_rsvp", { eventId: event.id, status: "yes" }))));
+    await expectBanned(await POST(ctx(callTool("convocados_rsvp", { eventId: event.id, status: "maybe" }))));
+    expect(await prisma.eventPlayer.count({ where: { eventId: event.id, userId: banned.id } })).toBe(0);
+    expect(await prisma.rsvp.count({ where: { eventPlayer: { eventId: event.id, userId: banned.id } } })).toBe(0);
+
+    const decline = await POST(ctx(callTool("convocados_rsvp", { eventId: event.id, status: "no" })));
+    expect(decline.status).toBe(200);
+    expect(JSON.parse((await decline.json()).result.content[0].text).status).toBe("no");
+  });
+
+  it("rejects convocados_claim_player for a banned caller and allows it again after unban", async () => {
+    const { banned, event } = await seedBannedCaller();
+    const guest = await prisma.player.create({
+      data: { eventId: event.id, name: "Guest Row", order: 0, userId: null },
+    });
+
+    await expectBanned(await POST(ctx(callTool("convocados_claim_player", { eventId: event.id, playerId: guest.id }))));
+    expect((await prisma.player.findUnique({ where: { id: guest.id } }))?.userId).toBeNull();
+
+    // Reverse operation: lifting the ban restores self-service claiming.
+    await prisma.eventBan.deleteMany({ where: { eventId: event.id, userId: banned.id } });
+    const claimed = await POST(ctx(callTool("convocados_claim_player", { eventId: event.id, playerId: guest.id })));
+    expect(claimed.status).toBe(200);
+    expect((await prisma.player.findUnique({ where: { id: guest.id } }))?.userId).toBe(banned.id);
+  });
+
+  it("rejects convocados_follow_event for a banned caller without creating a follow", async () => {
+    const { banned, event } = await seedBannedCaller();
+
+    await expectBanned(await POST(ctx(callTool("convocados_follow_event", { eventId: event.id }))));
+    expect(await prisma.eventFollow.count({ where: { eventId: event.id, userId: banned.id } })).toBe(0);
+  });
+
+  it("keeps leave semantics available to a banned caller", async () => {
+    const { banned, event } = await seedBannedCaller();
+    await prisma.eventFollow.create({ data: { eventId: event.id, userId: banned.id } });
+
+    const res = await POST(ctx(callTool("convocados_unfollow_event", { eventId: event.id })));
+    expect(res.status).toBe(200);
+    expect(JSON.parse((await res.json()).result.content[0].text).following).toBe(false);
+    expect(await prisma.eventFollow.count({ where: { eventId: event.id, userId: banned.id } })).toBe(0);
+  });
+
+  it("scopes the ban to its own event", async () => {
+    const { owner, event } = await seedBannedCaller();
+    const other = await createEvent(owner.id);
+
+    const res = await POST(ctx(callTool("convocados_rsvp", { eventId: other.id, status: "yes" })));
+    expect(res.status).toBe(200);
+    expect(JSON.parse((await res.json()).result.content[0].text).status).toBe("yes");
   });
 });
