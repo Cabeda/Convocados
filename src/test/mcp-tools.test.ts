@@ -193,4 +193,91 @@ describe("MCP tools — scope and handlers", () => {
     const res = await POST(ctx(req));
     expect(res.status).toBe(200);
   });
+
+  it("convocados_get_history hides paymentsSnapshot from a non-participant read:history caller but shows it to the owner", async () => {
+    const owner = await prisma.user.create({ data: { id: "mcp2-fin-owner", name: "Owner", email: "mcp2finowner@test.com", emailVerified: true } });
+    const stranger = await prisma.user.create({ data: { id: "mcp2-fin-stranger", name: "Stranger", email: "mcp2finstranger@test.com", emailVerified: true } });
+    const event = await prisma.event.create({
+      data: { title: "Ledger Event", location: "Lisbon", dateTime: new Date(), maxPlayers: 10, ownerId: owner.id },
+    });
+    const snapshot = JSON.stringify([
+      { playerName: "SecretPayer", amount: 25, status: "paid", method: "mbway" },
+    ]);
+    await prisma.gameHistory.create({
+      data: {
+        eventId: event.id,
+        dateTime: new Date(),
+        teamOneName: "A",
+        teamTwoName: "B",
+        scoreOne: 2,
+        scoreTwo: 1,
+        paymentsSnapshot: snapshot,
+      },
+    });
+
+    const call = (userId: string) => {
+      mockAuth.mockResolvedValue({ userId, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" });
+      return POST(ctx(makeRequest(
+        { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "convocados_get_history", arguments: { eventId: event.id } } },
+        { "MCP-Protocol-Version": PROTOCOL_VERSION, "Mcp-Method": "tools/call", "Mcp-Name": "convocados_get_history" }
+      )));
+    };
+
+    const strangerRes = await call(stranger.id);
+    expect(strangerRes.status).toBe(200);
+    const strangerBody: any = await strangerRes.json();
+    const strangerText = strangerBody.result.content[0].text;
+    const strangerData = JSON.parse(strangerText);
+    expect(strangerData.history).toHaveLength(1);
+    expect(strangerData.history[0].scoreOne).toBe(2);
+    expect(strangerData.history[0].paymentsSnapshot).toBeNull();
+    expect(strangerText).not.toContain("SecretPayer");
+
+    const ownerRes = await call(owner.id);
+    expect(ownerRes.status).toBe(200);
+    const ownerData: any = JSON.parse((await ownerRes.json()).result.content[0].text);
+    expect(ownerData.history[0].paymentsSnapshot).toBe(snapshot);
+  });
+
+  it("convocados_get_history shows paymentsSnapshot to a linked participant", async () => {
+    const owner = await prisma.user.create({ data: { id: "mcp2-fin-owner2", name: "Owner2", email: "mcp2finowner2@test.com", emailVerified: true } });
+    const player = await prisma.user.create({ data: { id: "mcp2-fin-player", name: "Player", email: "mcp2finplayer@test.com", emailVerified: true } });
+    const event = await prisma.event.create({
+      data: { title: "Participant Ledger", location: "Porto", dateTime: new Date(), maxPlayers: 10, ownerId: owner.id },
+    });
+    await prisma.eventPlayer.create({ data: { eventId: event.id, name: "Player", userId: player.id } });
+    const snapshot = JSON.stringify([{ playerName: "Player", amount: 20, status: "pending" }]);
+    await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B", scoreOne: 3, scoreTwo: 0, paymentsSnapshot: snapshot },
+    });
+    mockAuth.mockResolvedValue({ userId: player.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" });
+    const req = makeRequest(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "convocados_get_history", arguments: { eventId: event.id } } },
+      { "MCP-Protocol-Version": PROTOCOL_VERSION, "Mcp-Method": "tools/call", "Mcp-Name": "convocados_get_history" }
+    );
+    const res = await POST(ctx(req));
+    expect(res.status).toBe(200);
+    const data: any = JSON.parse((await res.json()).result.content[0].text);
+    expect(data.history[0].paymentsSnapshot).toBe(snapshot);
+  });
+
+  it("convocados_get_history keeps the share-link finance capability on an ownerless unlisted event", async () => {
+    const stranger = await prisma.user.create({ data: { id: "mcp2-fin-stranger2", name: "Stranger2", email: "mcp2finstranger2@test.com", emailVerified: true } });
+    const event = await prisma.event.create({
+      data: { title: "No-Account Ledger", location: "Porto", dateTime: new Date(), maxPlayers: 10, ownerId: null, isPublic: false },
+    });
+    const snapshot = JSON.stringify([{ playerName: "Ana", amount: 15, status: "paid" }]);
+    await prisma.gameHistory.create({
+      data: { eventId: event.id, dateTime: new Date(), teamOneName: "A", teamTwoName: "B", scoreOne: 1, scoreTwo: 0, paymentsSnapshot: snapshot },
+    });
+    mockAuth.mockResolvedValue({ userId: stranger.id, scopes: ["read:history"], authMethod: "oauth", clientId: "c1" });
+    const req = makeRequest(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "convocados_get_history", arguments: { eventId: event.id } } },
+      { "MCP-Protocol-Version": PROTOCOL_VERSION, "Mcp-Method": "tools/call", "Mcp-Name": "convocados_get_history" }
+    );
+    const res = await POST(ctx(req));
+    expect(res.status).toBe(200);
+    const data: any = JSON.parse((await res.json()).result.content[0].text);
+    expect(data.history[0].paymentsSnapshot).toBe(snapshot);
+  });
 });

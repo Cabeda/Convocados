@@ -188,12 +188,19 @@ async function getBalance(args: Record<string, unknown>, ctx: AuthContext) {
 
 async function getHistory(args: Record<string, unknown>, ctx: AuthContext) {
   const eventId = args.eventId as string;
-  await assertEventReadable(eventId, ctx);
+  const readableEvent = await assertEventReadable(eventId, ctx);
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, ownerId: true, showCompetitiveData: true, dateTime: true, currentGameId: true },
   });
   if (!event) throw new McpError("Game not found", -32001, 404);
+  // The paid ledger needs the same grant as REST /history, /payments and /cost.
+  // MCP has no cookie: resolve the token's user id explicitly as getBalance does.
+  const canReadFinances = await canReadEventFinances(
+    new Request("http://localhost"),
+    readableEvent,
+    ctx.userId ?? null,
+  );
   const isOwner = !!ctx.userId && ctx.userId === event.ownerId;
   const isAdmin = ctx.userId ? await checkEventAdmin(eventId, ctx.userId) : false;
   const hideCompetitive = !event.showCompetitiveData && !isOwner && !isAdmin;
@@ -236,6 +243,7 @@ async function getHistory(args: Record<string, unknown>, ctx: AuthContext) {
       // A row absent from the served map is a failure blank, never the
       // frozen snapshot — the same rule /api/me/stats serves.
       teamsSnapshot: servedTeamsByHistory.has(r.id) ? servedTeamsByHistory.get(r.id) ?? null : null,
+      paymentsSnapshot: canReadFinances ? r.paymentsSnapshot : null,
       scoreOne: hideCompetitive ? null : r.scoreOne,
       scoreTwo: hideCompetitive ? null : r.scoreTwo,
       scoreSets: hideCompetitive ? null : r.scoreSets,
