@@ -290,9 +290,8 @@ fun AppNavigation(
                     CreateEventScreen(
                         quick = quick,
                         onCreated = { id ->
-                            // #1166: a quick game is unlisted, so the next step is
-                            // sharing its link — mirror web's ?created=1 nudge.
-                            val target = postCreateTarget(id, quick)
+                            // Every create ends by sharing its link, mirroring web's ?action=share.
+                            val target = postCreateTarget(id)
                             navController.navigate(target.route) {
                                 popUpTo(target.popUpTo) { inclusive = target.inclusive }
                             }

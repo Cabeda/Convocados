@@ -193,9 +193,9 @@ export default function CreateEventForm({ bare, quick = false, prefill }: { bare
       }
     }
 
-    // Quick-add hands the creator straight to sharing (#1166): the event page
-    // opens the share dialog once when it sees ?created=1.
-    window.location.href = quick ? `/events/${json.id}?created=1` : `/events/${json.id}`;
+    // Every create hands the creator straight to sharing: the event page opens
+    // the share sheet once when it sees ?action=share.
+    window.location.href = `/events/${json.id}?action=share`;
   };
 
   // Field groups, reflowed by the quick-add density (ticket #1166): in quick

@@ -108,7 +108,8 @@ describe("CreateEventForm", () => {
     expect(body.sport).toBe("football-5v5");
 
     await waitFor(() => {
-      expect(window.location.href).toBe("/events/new-event-123");
+      // Full create fires the same ?action=share handoff as quick-add.
+      expect(window.location.href).toBe("/events/new-event-123?action=share");
     });
   });
 
@@ -253,8 +254,8 @@ describe("CreateEventForm — quick-add density", () => {
       expect(body.isPublic).toBe(false); // #1166: unlisted, not the server default
     });
     await waitFor(() => {
-      // Quick-add hands off to the share nudge via ?created=1.
-      expect(window.location.href).toBe("/events/quick-event?created=1");
+      // Quick-add uses the event share handoff, not the invite-only created dialog.
+      expect(window.location.href).toBe("/events/quick-event?action=share");
     });
   });
 
@@ -338,7 +339,7 @@ describe("CreateEventForm — quick-add cost amounts", () => {
     await user.click(screen.getByRole("button", { name: /Create game/i }));
 
     await waitFor(() => {
-      expect(window.location.href).toBe("/events/blank-cost?created=1");
+      expect(window.location.href).toBe("/events/blank-cost?action=share");
     });
     expect(costCall("blank-cost")).toBeUndefined();
   });
@@ -352,7 +353,7 @@ describe("CreateEventForm — quick-add cost amounts", () => {
     await user.click(screen.getByRole("button", { name: /Create game/i }));
 
     await waitFor(() => {
-      expect(window.location.href).toBe("/events/zero-cost?created=1");
+      expect(window.location.href).toBe("/events/zero-cost?action=share");
     });
     expect(costCall("zero-cost")).toBeUndefined();
   });

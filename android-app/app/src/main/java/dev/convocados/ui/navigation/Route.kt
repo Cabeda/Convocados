@@ -61,10 +61,10 @@ sealed class Route(val route: String) {
     }
 }
 
-/** #1171 post-create: quick opens the share sheet; both replace the create entry. */
+/** Every create opens the share sheet; both replace the create entry. */
 data class PostCreateTarget(val route: String, val popUpTo: String, val inclusive: Boolean)
-fun postCreateTarget(eventId: String, quick: Boolean) = PostCreateTarget(
-    route = Route.EventDetail.create(eventId) + if (quick) "?action=share" else "",
+fun postCreateTarget(eventId: String) = PostCreateTarget(
+    route = Route.EventDetail.create(eventId) + "?action=share",
     popUpTo = Route.CreateEvent.PATTERN,
     inclusive = true,
 )

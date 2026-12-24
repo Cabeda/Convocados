@@ -74,6 +74,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete (navigator as { share?: unknown }).share;
+  delete (navigator as { clipboard?: unknown }).clipboard;
   window.history.pushState({}, "", "/");
 });
 
@@ -98,5 +99,58 @@ describe("EventPage — action=share deep link", () => {
     window.dispatchEvent(new Event("focus"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(share).toHaveBeenCalledTimes(1);
+  });
+
+  it("strips action=share so a reload does not reopen the sheet", async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", { configurable: true, value: share });
+
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    expect(await screen.findByText("Monday Football")).toBeInTheDocument();
+    await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+    expect(window.location.pathname).toBe("/events/evt-1");
+    expect(window.location.search).toBe("");
+
+    cleanup();
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    expect(await screen.findByText("Monday Football")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(share).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps unrelated query params in the address and out of the shared URL", async () => {
+    window.history.pushState({}, "", "/events/evt-1?action=share&inviteToken=tok-1");
+    const share = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", { configurable: true, value: share });
+
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    expect(await screen.findByText("Monday Football")).toBeInTheDocument();
+    await waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+
+    const payload = share.mock.calls[0][0] as { url: string };
+    expect(payload.url).toBe(`${window.location.origin}/events/evt-1`);
+    expect(payload.url).not.toContain("inviteToken");
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("action")).toBeNull();
+    expect(params.get("inviteToken")).toBe("tok-1");
+  });
+
+  it("falls back to the clipboard with the existing toast when there is no native share", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    expect(await screen.findByText("Monday Football")).toBeInTheDocument();
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/events/evt-1`));
+    expect(await screen.findByText("Link copied to clipboard!")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("does not open the invite-only dialog for a legacy ?created=1 URL", async () => {
+    window.history.pushState({}, "", "/events/evt-1?created=1");
+
+    renderWithTheme(<EventPage eventId="evt-1" />);
+    expect(await screen.findByText("Monday Football")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

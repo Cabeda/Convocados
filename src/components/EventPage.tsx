@@ -13,7 +13,6 @@ import {
   EventHeader,
   EventDialogs,
   PasswordPrompt,
-  CreatedShareNudge,
   InviteBanner,
 } from "./event";
 import { buildEventShareText, shareableUrl, shareEvent } from "./event/shareEvent";
@@ -185,11 +184,25 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
     if (deepLinkAction === "confirm-payment" && deepLinkPlayer) window.location.href = `/events/${eventId}/payments`;
   }, [deepLinkAction, deepLinkPlayer, eventId]);
 
-  // ADR 0018: the T-24h recruitment push asks the owner to share — honour it
-  // once the event is loaded, without letting a background refetch reopen it.
+  // ADR 0018: the T-24h recruitment push and every post-create navigation ask
+  // the owner to share — honour it once the event is loaded, without letting a
+  // reload or a background refetch reopen it.
   useEffect(() => {
     if (deepLinkAction !== "share" || !event || deepLinkShareHandled.current) return;
     deepLinkShareHandled.current = true;
+
+    // Strip action=share from the address so a reload does not re-fire the
+    // sheet; unrelated params (such as inviteToken) stay intact.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("action") === "share") {
+        params.delete("action");
+        const qs = params.toString();
+        window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
+      }
+    } catch {
+      // The ref guard still holds if a browser refuses replaceState.
+    }
 
     const details = {
       title: event.title,
@@ -460,8 +473,6 @@ export default function EventPage({ eventId, hasLastGame = false, nextGameHint }
           toastQueue={toastQueue}
           onToastDone={nextToast}
         />
-
-        <CreatedShareNudge title={event.title} />
       </ResponsiveLayout>
     </ThemeModeProvider>
   );

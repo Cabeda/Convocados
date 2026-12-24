@@ -422,14 +422,12 @@ class DeepLinkTest {
     // ── post-create destination (#1171) ──────────────────────────────────────
 
     @Test
-    fun `quick create opens the share sheet and full create opens the plain event`() {
-        val quick = postCreateTarget("evt-1", quick = true)
+    fun `post-create target opens the share sheet for both create densities`() {
+        val quick = postCreateTarget("evt-1")
         assertEquals("event/evt-1?action=share", quick.route)
-        assertEquals(Route.CreateEvent.PATTERN, quick.popUpTo)
-        assertTrue(quick.inclusive)
 
-        val full = postCreateTarget("evt-2", quick = false)
-        assertEquals("event/evt-2", full.route)
+        val full = postCreateTarget("evt-2")
+        assertEquals("event/evt-2?action=share", full.route)
         assertEquals(Route.CreateEvent.PATTERN, full.popUpTo)
         assertTrue(full.inclusive)
     }
