@@ -118,7 +118,7 @@ jobs:
           node-version: 24
       - id: app-token
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -178,7 +178,7 @@ jobs:
           node-version: 24
       - id: app-token
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: janitor
           identities: ${{ secrets.FACTORY_IDENTITIES }}

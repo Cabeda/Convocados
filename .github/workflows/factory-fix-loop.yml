@@ -378,7 +378,7 @@ jobs:
       - name: Mint a scoped token to record the round
         id: record-token
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -431,7 +431,7 @@ jobs:
 
       - name: Mint a token for the round
         id: app-token
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -537,7 +537,7 @@ jobs:
         # record and agent); no current paused flag needed, and none would be
         # reachable if a single static paused value gated the record step too.
         if: steps.agent.outcome == 'skipped' && steps.record.outcome == 'success'
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
@@ -678,7 +678,7 @@ jobs:
       - name: Mint a write token for the push
         id: push-token
         if: vars.FACTORY_PAUSED != 'true'
-        uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+        uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           role: ${{ needs.ledger.outputs.role || 'repairer' }}
           identities: ${{ secrets.FACTORY_IDENTITIES }}
