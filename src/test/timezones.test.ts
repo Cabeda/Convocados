@@ -220,26 +220,47 @@ describe("fromDateTimeLocalValue", () => {
     }
   });
 
-  it("handles DST boundary edge case with ±1h adjustments", () => {
-    // Spring forward: 2024-03-31T02:30 in Europe/Lisbon does not exist
-    // The function should find the correct UTC time by adjusting
+  it("converts a valid post-transition Lisbon spring time to its exact instant", () => {
+    // 02:30 WEST (UTC+1) on 2024-03-31 = 01:30 UTC
     const result = fromDateTimeLocalValue("2024-03-31T02:30", "Europe/Lisbon");
-    expect(result).toBeTruthy();
-    expect(result).toContain("T");
+    expect(result).toBe("2024-03-31T01:30:00.000Z");
   });
 
-  it("handles US DST spring forward boundary", () => {
-    // 2024-03-10T02:30 does not exist in America/New_York (spring forward)
+  it("normalizes a Lisbon spring-forward gap forward, not backward", () => {
+    // 01:30 WET does not exist on 2026-03-29 (clocks jump 01:00 -> 02:00).
+    // Forward normalization gives 02:30 WEST = 01:30 UTC, not 00:30 WET.
+    const result = fromDateTimeLocalValue("2026-03-29T01:30", "Europe/Lisbon");
+    expect(result).toBe("2026-03-29T01:30:00.000Z");
+    expect(toDateTimeLocalValue(new Date(result), "Europe/Lisbon")).toBe("2026-03-29T02:30");
+  });
+
+  it("normalizes a New York spring-forward gap forward by the same rule", () => {
+    // 02:30 EST does not exist on 2024-03-10 (clocks jump 02:00 -> 03:00).
+    // Forward normalization gives 03:30 EDT = 07:30 UTC.
     const result = fromDateTimeLocalValue("2024-03-10T02:30", "America/New_York");
-    expect(result).toBeTruthy();
-    expect(result).toContain("T");
+    expect(result).toBe("2024-03-10T07:30:00.000Z");
+    expect(toDateTimeLocalValue(new Date(result), "America/New_York")).toBe("2024-03-10T03:30");
   });
 
-  it("handles US DST fall back boundary", () => {
-    // 2024-11-03T01:30 is ambiguous in America/New_York (fall back)
+  it("normalizes another positive-offset European zone's spring gap forward", () => {
+    // 02:30 CET does not exist on 2026-03-29 (clocks jump 02:00 -> 03:00).
+    // Forward normalization gives 03:30 CEST = 01:30 UTC.
+    const result = fromDateTimeLocalValue("2026-03-29T02:30", "Europe/Madrid");
+    expect(result).toBe("2026-03-29T01:30:00.000Z");
+    expect(toDateTimeLocalValue(new Date(result), "Europe/Madrid")).toBe("2026-03-29T03:30");
+  });
+
+  it("normalizes a southern-hemisphere spring gap forward", () => {
+    // 02:30 AEST does not exist on 2026-10-04 in Australia/Sydney
+    // (clocks jump 02:00 -> 03:00). Forward gives 03:30 AEDT = 16:30Z on Oct 3.
+    const result = fromDateTimeLocalValue("2026-10-04T02:30", "Australia/Sydney");
+    expect(result).toBe("2026-10-03T16:30:00.000Z");
+    expect(toDateTimeLocalValue(new Date(result), "Australia/Sydney")).toBe("2026-10-04T03:30");
+  });
+
+  it("keeps the earlier instant for a US DST fall back ambiguity", () => {
+    // 2024-11-03T01:30 occurs twice in America/New_York: 05:30Z (EDT) and 06:30Z (EST)
     const result = fromDateTimeLocalValue("2024-11-03T01:30", "America/New_York");
-    expect(result).toBeTruthy();
-    // Should produce a valid ISO string
-    expect(new Date(result).toISOString()).toBe(result);
+    expect(result).toBe("2024-11-03T05:30:00.000Z");
   });
 });

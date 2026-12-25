@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { toDateTimeLocalValue } from "~/lib/timezones";
 
 // Mock auth helpers — default to unauthenticated, tests override as needed
 const mockGetSession = vi.fn().mockResolvedValue(null);
@@ -231,6 +232,21 @@ describe("POST /api/events", () => {
     const event = await prisma.event.findUnique({ where: { id } });
     expect(event!.dateTime.toISOString()).toBe("2030-07-15T19:00:00.000Z");
     expect(event!.timezone).toBe("Europe/Lisbon");
+  });
+
+  it("normalizes a spring-forward gap forward when creating an event", async () => {
+    // 2027-03-28T01:30 does not exist in Europe/Lisbon (01:00 WET -> 02:00 WEST).
+    // Forward normalization stores 01:30Z, which reopens as 02:30 WEST.
+    const res = await createEvent(ctx({}, {
+      title: "Lisbon DST Game", location: "Pitch",
+      dateTime: "2027-03-28T01:30",
+      timezone: "Europe/Lisbon",
+    }));
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const event = await prisma.event.findUnique({ where: { id } });
+    expect(event!.dateTime.toISOString()).toBe("2027-03-28T01:30:00.000Z");
+    expect(toDateTimeLocalValue(event!.dateTime, event!.timezone)).toBe("2027-03-28T02:30");
   });
 
   it("uses default team names when not provided", async () => {

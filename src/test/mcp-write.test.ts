@@ -1211,6 +1211,23 @@ describe("MCP write tools — update_event", () => {
     expect(updated?.dateTime.toISOString()).toBe(event.dateTime.toISOString());
   });
 
+  it("rejects a spring-forward gap wall-clock dateTime instead of moving the game", async () => {
+    const owner = await createOwner();
+    const event = await createEvent(owner.id, { timezone: "Europe/Lisbon" });
+    mockAuth.mockResolvedValue({ userId: owner.id, scopes: ["write:events"], authMethod: "oauth", clientId: "c1" });
+
+    // 2027-03-28T01:30 does not exist in Europe/Lisbon; the MCP wall-clock
+    // contract rejects nonexistent local times rather than normalising them.
+    const res = await POST(ctx(callTool("convocados_update_event", {
+      eventId: event.id, dateTime: "2027-03-28T01:30",
+    })));
+    expect(res.status).toBe(400);
+    const body: any = await res.json();
+    expect(body.error.code).toBe(-32602);
+    const updated = await prisma.event.findUnique({ where: { id: event.id } });
+    expect(updated?.dateTime.toISOString()).toBe(event.dateTime.toISOString());
+  });
+
   it("rejects a non-owner", async () => {
     const owner = await createOwner();
     const other = await createOwner();
