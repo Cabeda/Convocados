@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         id: app-token
         with:
           role: ${{ matrix.role }}

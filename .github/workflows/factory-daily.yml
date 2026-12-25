@@ -107,7 +107,7 @@ jobs:
         with:
           name: factory-daily
           path: .factory-daily
-      - uses: Cabeda/mordecai/.github/actions/factory-token@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-token@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         id: app-token
         if: vars.FACTORY_PAUSED != 'true'
         with:
