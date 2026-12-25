@@ -244,7 +244,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
@@ -351,7 +351,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
@@ -463,7 +463,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
@@ -577,7 +577,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
@@ -756,7 +756,7 @@ jobs:
         with:
           ref: v${{ needs.release.outputs.version }}
 
-      - uses: Cabeda/mordecai/.github/actions/factory-runtime@b23021c7f6d531aa623688044f2c4faa34de308f
+      - uses: Cabeda/mordecai/.github/actions/factory-runtime@4b81fcb1f25cec8e581b72faf3eb997db7e11a27
         with:
           ref: b23021c7f6d531aa623688044f2c4faa34de308f
       # The workflow ref selects the runtime; the variable selects the revision
