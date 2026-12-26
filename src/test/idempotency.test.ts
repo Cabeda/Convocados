@@ -1,8 +1,24 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import {
+  startIdempotencySweep,
+  stopIdempotencySweep,
+  sweepExpiredCacheEntries,
+  storeCachedResponse,
+  getCachedResponse,
+  hasConflictingEntry,
+  hashPayload,
+  canonicalizeBody,
+  resetIdempotencyCache,
+  idempotencyCacheSize,
+  makeCacheKey,
+  _cacheForTests as cache,
+} from "~/lib/idempotency";
 
 const mockGetSession = vi.fn().mockResolvedValue(null);
 vi.mock("~/lib/auth.helpers.server", () => ({
@@ -12,6 +28,9 @@ vi.mock("~/lib/auth.helpers.server", () => ({
 }));
 
 import { POST as addPlayer } from "~/pages/api/events/[id]/players";
+
+const PLAYER_FIELDS = ["name", "linkToAccount", "email", "position"] as const;
+const RSVP_FIELDS = ["status"] as const;
 
 function ctxWithHeaders(params: Record<string, string>, body: unknown, headers: Record<string, string> = {}) {
   const request = new Request("http://localhost/api/test", {
@@ -50,21 +69,25 @@ beforeEach(async () => {
   await prisma.user.deleteMany();
 });
 
-// ── Payload canonicalization helper (exposed for testing the contract) ────────
-
-function canonicalize(body: Record<string, unknown>): string {
-  const obj: Record<string, unknown> = {};
-  if (typeof body.name === "string") obj.name = body.name.trim();
-  if (body.linkToAccount === true) obj.linkToAccount = true;
-  if (typeof body.email === "string" && body.email.trim()) obj.email = body.email.trim().toLowerCase();
-  return JSON.stringify(obj, Object.keys(obj).sort());
-}
-
-function payloadHash(body: Record<string, unknown>): string {
-  return createHash("sha256").update(canonicalize(body)).digest("hex");
-}
-
 describe("Idempotency middleware on POST /api/events/[id]/players", () => {
+  // Pinning regression: position was silently dropped by the hardcoded canonicalizer,
+  // so a key retry with a different position replayed the old response instead of 422.
+  it("returns 422 and does not replay when same key changes only position", async () => {
+    const eventId = await seedEvent();
+    const key = "test-key-position-1";
+    const res1 = await addPlayer(ctxWithHeaders({ id: eventId }, { name: "Alice", position: "GK" }, { "Idempotency-Key": key }));
+    expect(res1.status).toBe(200);
+
+    const res2 = await addPlayer(ctxWithHeaders({ id: eventId }, { name: "Alice", position: "FWD" }, { "Idempotency-Key": key }));
+    expect(res2.status).toBe(422);
+    const body2 = await res2.json();
+    expect(body2.error).toMatch(/different payload/i);
+
+    const rows = await prisma.eventPlayer.findMany({ where: { eventId, name: "Alice" } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].position).toBe("GK");
+  });
+
   it("runs the handler when no Idempotency-Key header is present (back-compat)", async () => {
     const eventId = await seedEvent();
     const res = await addPlayer(ctxNoHeader({ id: eventId }, { name: "Alice" }));
@@ -154,6 +177,11 @@ describe("Idempotency middleware on POST /api/events/[id]/players", () => {
 });
 
 describe("Idempotency canonicalization", () => {
+  const canonicalize = (body: Record<string, unknown>, fields: readonly string[] = PLAYER_FIELDS) =>
+    canonicalizeBody(body, fields);
+  const payloadHash = (body: Record<string, unknown>, fields: readonly string[] = PLAYER_FIELDS) =>
+    hashPayload(body, fields);
+
   it("trims whitespace from name", () => {
     expect(canonicalize({ name: "  Alice  " })).toBe(canonicalize({ name: "Alice" }));
   });
@@ -163,11 +191,28 @@ describe("Idempotency canonicalization", () => {
   });
 
   it("omits absent optional fields", () => {
-    expect(canonicalize({ name: "X" })).toBe(canonicalize({ name: "X" }));
+    expect(canonicalize({ name: "X", position: null, email: "  " })).toBe(canonicalize({ name: "X" }));
   });
 
   it("treats linkToAccount: true vs absent as different", () => {
     expect(canonicalize({ name: "X", linkToAccount: true })).not.toBe(canonicalize({ name: "X" }));
+  });
+
+  it("includes allowlisted fields such as position", () => {
+    expect(canonicalize({ name: "Alice", position: "GK" })).not.toBe(canonicalize({ name: "Alice", position: "FWD" }));
+  });
+
+  it("leaves non-string name and email values untouched", () => {
+    expect(canonicalize({ name: 42, email: 7 })).toBe('{"email":7,"name":42}');
+  });
+
+  it("ignores fields outside the route allowlist", () => {
+    expect(canonicalize({ name: "X", ignored: "a" })).toBe(canonicalize({ name: "X", ignored: "b" }));
+  });
+
+  it("canonicalizes a route-specific status allowlist", () => {
+    expect(payloadHash({ status: "yes", extra: 1 }, RSVP_FIELDS)).toBe(payloadHash({ status: "yes", extra: 2 }, RSVP_FIELDS));
+    expect(payloadHash({ status: "yes" }, RSVP_FIELDS)).not.toBe(payloadHash({ status: "no" }, RSVP_FIELDS));
   });
 
   it("canonicalization is stable across key order", () => {
@@ -182,22 +227,7 @@ describe("Idempotency canonicalization", () => {
   });
 });
 
-
-// ── Timer lifecycle and cache sweep (untested per handoff notes) ─────────────
-
-import {
-  startIdempotencySweep,
-  stopIdempotencySweep,
-  sweepExpiredCacheEntries,
-  storeCachedResponse,
-  getCachedResponse,
-  hasConflictingEntry,
-  resetIdempotencyCache,
-  idempotencyCacheSize,
-  makeCacheKey,
-
-  _cacheForTests as cache,
-} from "~/lib/idempotency";
+// ── Timer lifecycle and cache sweep ──────────────────────────────────────────
 
 describe("Idempotency cache lifecycle", () => {
   beforeEach(() => {
@@ -304,5 +334,28 @@ describe("Idempotency cache lifecycle", () => {
     const anonKey = makeCacheKey("abc", "/api/events/1/players", null);
     expect(anonKey).toBe("/api/events/1/players::anon::abc");
     expect(key).not.toBe(anonKey);
+  });
+});
+
+describe("Idempotency payload hash guardrail", () => {
+  function routeFiles(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(dir, entry.name);
+      return entry.isDirectory() ? routeFiles(full) : entry.name.endsWith(".ts") ? [full] : [];
+    });
+  }
+
+  it("no API route computes its own sha256 hash for Idempotency-Key", () => {
+    const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "pages", "api");
+    const files = routeFiles(apiDir);
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const source = readFileSync(file, "utf8");
+      if (!/Idempotency-Key|IDEMPOTENCY_HEADER/.test(source)) continue;
+      if (/\bcreateHash\s*\(/.test(source)) {
+        throw new Error(`${file} computes its own hash; use hashPayload from src/lib/idempotency`);
+      }
+      expect(source).toMatch(/\bhashPayload\s*\(/);
+    }
   });
 });

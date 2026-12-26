@@ -39,10 +39,13 @@ typical `fetch` retry window is sub-minute); short enough to bound memory.
 same UUID never collide. Two different users reusing the same UUID also do
 not collide.
 
-**Payload hash**: SHA-256 of the canonicalized body. Canonicalization is
-trimmed-whitespace `name`, sorted-key JSON, omitting absent optional fields
-(`linkToAccount`, `email`). The hash is computed on read; the original
-request body's keys must match the original (or be absent) for a cache hit.
+**Payload hash**: SHA-256 of the canonicalized body. `hashPayload(body, fields)`
+in `src/lib/idempotency.ts` canonicalizes only each route's explicit field
+allowlist into sorted-key JSON, normalizing trimmed `name` and lowercased
+`email` and omitting absent/null/false fields. `POST /players` allowlists
+`name`, `linkToAccount`, `email`, `position`; `POST /rsvp` allowlists `status`;
+`POST /match-events` allowlists its 10 timeline fields. The hash is computed on
+read; allowlisted fields must match the original (or be absent) for a cache hit.
 
 **Status caching**: only `2xx` responses are cached. A 5xx or 4xx is treated
 as a miss on the next request with the same key, allowing genuine retries

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prisma } from "~/lib/db.server";
 import { resetRateLimitStore } from "~/lib/rateLimit.server";
 import { resetApiRateLimitStore } from "~/lib/apiRateLimit.server";
+import { resetIdempotencyCache } from "~/lib/idempotency";
 
 vi.mock("~/lib/auth.helpers.server", () => ({
   getSession: vi.fn(),
@@ -14,10 +15,10 @@ const mockCheckOwnership = vi.mocked(checkOwnership);
 
 import { GET as listEvents, POST as createEvent } from "~/pages/api/events/[id]/history/[historyId]/match-events";
 
-function postCtx(params: Record<string, string>, body: unknown) {
+function postCtx(params: Record<string, string>, body: unknown, headers: Record<string, string> = {}) {
   const request = new Request("http://localhost/api/test", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   return { request, params } as any;
@@ -85,6 +86,7 @@ beforeEach(async () => {
   });
   await resetRateLimitStore();
   await resetApiRateLimitStore();
+  resetIdempotencyCache();
   await prisma.matchEvent.deleteMany();
   await prisma.mvpVote.deleteMany();
   await prisma.gameHistory.deleteMany();
@@ -325,5 +327,59 @@ describe("POST match-events — bulk count", () => {
     expect(body.events).toHaveLength(1);
     expect(body.events[0].count).toBe(20);
     expect(body.score).toEqual({ teamOne: 20, teamTwo: 0 });
+  });
+});
+
+describe("POST match-events — Idempotency-Key", () => {
+  it("replays the cached 201 on same key + same allowlisted payload", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const body = { type: "goal", team: "one", scorerName: "Alice", minute: 12 };
+    const params = { id: event.id, historyId: history.id };
+    const headers = { "Idempotency-Key": "match-event-replay" };
+
+    const first = await createEvent(postCtx(params, body, headers));
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+
+    const second = await createEvent(postCtx(params, body, headers));
+    expect(second.status).toBe(201);
+    expect(await second.json()).toEqual(firstBody);
+    expect(await prisma.matchEvent.count({ where: { gameHistoryId: history.id } })).toBe(1);
+  });
+
+  it("returns 422 without replay when an allowlisted field changes", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const params = { id: event.id, historyId: history.id };
+    const headers = { "Idempotency-Key": "match-event-conflict" };
+
+    const first = await createEvent(postCtx(params, { type: "goal", team: "one", scorerName: "Alice", minute: 12 }, headers));
+    expect(first.status).toBe(201);
+
+    const second = await createEvent(postCtx(params, { type: "goal", team: "one", scorerName: "Alice", minute: 13 }, headers));
+    expect(second.status).toBe(422);
+    const rows = await prisma.matchEvent.findMany({ where: { gameHistoryId: history.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].minute).toBe(12);
+  });
+
+  it("does not cache 4xx responses — same key can retry and succeed", async () => {
+    const owner = await seedUser("Owner");
+    mockAuth(owner.id, "Owner");
+    const event = await seedEvent({ ownerId: owner.id });
+    const history = await seedHistory(event.id);
+    const params = { id: event.id, historyId: history.id };
+    const headers = { "Idempotency-Key": "match-event-retry" };
+
+    const bad = await createEvent(postCtx(params, { type: "goal", team: "one", scorerName: "Alice", count: 0 }, headers));
+    expect(bad.status).toBe(400);
+
+    const good = await createEvent(postCtx(params, { type: "goal", team: "one", scorerName: "Alice", count: 2 }, headers));
+    expect(good.status).toBe(201);
   });
 });

@@ -20,6 +20,9 @@ import {
 
 export { resetInviteRateLimitStores };
 
+/** Fields that define an add-player payload for Idempotency-Key replay. */
+const IDEMPOTENCY_FIELDS = ["name", "linkToAccount", "email", "position"] as const;
+
 startIdempotencySweep();
 
 export const POST: APIRoute = async ({ params, request }) => {
@@ -48,10 +51,13 @@ export const POST: APIRoute = async ({ params, request }) => {
   // core every add path shares (#1793).
   const { name, linkToAccount, email, position } = await request.json();
 
+  const bodyHash = idemKey && idemCacheKey
+    ? hashPayload({ name, linkToAccount, email, position } as Record<string, unknown>, IDEMPOTENCY_FIELDS)
+    : null;
+
   // Idempotency replay check: if the same key + same body was already processed,
   // return the cached 2xx response. Mismatched body returns 422.
-  if (idemKey && idemCacheKey) {
-    const bodyHash = hashPayload({ name, linkToAccount, email, position } as Record<string, unknown>);
+  if (idemCacheKey && bodyHash) {
     const cached = getCachedResponse(idemCacheKey, bodyHash);
     if (cached) {
       return new Response(cached.body, {
@@ -77,8 +83,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   });
 
   // Cache the 2xx response for replay on retry with the same Idempotency-Key.
-  if (idemKey && idemCacheKey && result.status >= 200 && result.status < 300) {
-    const bodyHash = hashPayload({ name, linkToAccount, email, position } as Record<string, unknown>);
+  if (idemCacheKey && bodyHash && result.status >= 200 && result.status < 300) {
     const text = JSON.stringify(result.body);
     storeCachedResponse(idemCacheKey, bodyHash, result.status, text, "application/json");
   }

@@ -33,21 +33,41 @@ export function makeCacheKey(rawKey: string, pathname: string, userId: string | 
   return `${pathname}::${userId ?? "anon"}::${rawKey}`;
 }
 
-/** Canonicalize an add-player-style body to a stable string for hashing. */
-export function canonicalizeBody(body: Record<string, unknown>): string {
+/** Field-specific normalization for values clients may represent differently. */
+const FIELD_NORMALIZERS: Record<string, (value: unknown) => unknown> = {
+  name: (value) => (typeof value === "string" ? value.trim() : value),
+  email: (value) => (typeof value === "string" && value.trim() ? value.trim().toLowerCase() : undefined),
+};
+
+/**
+ * Canonicalize only the allowlisted fields of a body to a stable JSON string.
+ *
+ * Absent, null and false values are omitted so optional fields carry no weight
+ * unless present. Each opt-in route passes its own allowlist; sharing this
+ * canonicalizer keeps the 422 contract consistent across routes (ADR 0012).
+ */
+export function canonicalizeBody(
+  body: Record<string, unknown>,
+  fields: readonly string[],
+): string {
   const obj: Record<string, unknown> = {};
-  if (typeof body.name === "string") obj.name = body.name.trim();
-  if (body.linkToAccount === true) obj.linkToAccount = true;
-  if (typeof body.email === "string" && body.email.trim()) {
-    obj.email = body.email.trim().toLowerCase();
+  for (const field of fields) {
+    const raw = body[field];
+    if (raw === undefined || raw === null || raw === false) continue;
+    const normalize = FIELD_NORMALIZERS[field];
+    const value = normalize ? normalize(raw) : raw;
+    if (value !== undefined) obj[field] = value;
   }
   const keys = Object.keys(obj).sort();
   return JSON.stringify(obj, keys);
 }
 
-/** Hash a canonicalized body. */
-export function hashPayload(body: Record<string, unknown>): string {
-  return createHash("sha256").update(canonicalizeBody(body)).digest("hex");
+/** Hash the canonicalized allowlisted fields of a body. */
+export function hashPayload(
+  body: Record<string, unknown>,
+  fields: readonly string[],
+): string {
+  return createHash("sha256").update(canonicalizeBody(body, fields)).digest("hex");
 }
 
 /** Look up a cached response. Returns null on miss, expiry, or hash mismatch. */

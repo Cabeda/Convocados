@@ -1,5 +1,4 @@
 import type { APIRoute } from "astro";
-import { createHash } from "node:crypto";
 import { prisma } from "~/lib/db.server";
 import { getSession } from "~/lib/auth.helpers.server";
 import { rateLimitResponse } from "~/lib/apiRateLimit.server";
@@ -8,8 +7,21 @@ import { isRsvpStatusValue } from "~/lib/rsvp";
 import { enqueueRsvpAnswerNotification } from "~/lib/rsvp-notifications.server";
 import { logEvent } from "~/lib/eventLog.server";
 import { isCurrentGameCancelled } from "~/lib/currentGame.server";
-import { IDEMPOTENCY_HEADER, getCachedResponse, makeCacheKey, hasConflictingEntry, storeCachedResponse } from "~/lib/idempotency";
+import {
+  IDEMPOTENCY_HEADER,
+  getCachedResponse,
+  hashPayload,
+  makeCacheKey,
+  hasConflictingEntry,
+  startIdempotencySweep,
+  storeCachedResponse,
+} from "~/lib/idempotency";
 import { isBannedFromEvent } from "~/lib/eventAuthz.server";
+
+/** Fields that define an RSVP payload for Idempotency-Key replay. */
+const IDEMPOTENCY_FIELDS = ["status"] as const;
+
+startIdempotencySweep();
 
 /** POST /api/events/[id]/rsvp — body { status: "yes" | "no" | "maybe" }. Idempotent. */
 export const POST: APIRoute = async ({ params, request }) => {
@@ -55,9 +67,11 @@ export const POST: APIRoute = async ({ params, request }) => {
     return Response.json({ error: "status must be 'yes', 'no', or 'maybe'." }, { status: 400 });
   }
 
-  if (idemKey && idemCacheKey) {
-    // RSVP body is { status: "yes"|"no"|"maybe" } — hash raw body, not the add-player canonicalizer.
-    const bodyHash = createHash("sha256").update(JSON.stringify({ status: body.status })).digest("hex");
+  const bodyHash = idemKey && idemCacheKey
+    ? hashPayload(body as Record<string, unknown>, IDEMPOTENCY_FIELDS)
+    : null;
+
+  if (idemCacheKey && bodyHash) {
     const cached = getCachedResponse(idemCacheKey, bodyHash);
     if (cached) {
       return new Response(cached.body, {
@@ -98,8 +112,7 @@ export const POST: APIRoute = async ({ params, request }) => {
   ).catch(() => {});
 
   const response = Response.json({ ok: true, status: rsvp.status, respondedAt: rsvp.respondedAt });
-  if (idemKey && idemCacheKey) {
-    const bodyHash = createHash("sha256").update(JSON.stringify({ status: body.status })).digest("hex");
+  if (idemCacheKey && bodyHash) {
     const responseClone = response.clone();
     const text = await responseClone.text();
     storeCachedResponse(idemCacheKey, bodyHash, 200, text, "application/json");

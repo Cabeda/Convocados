@@ -12,6 +12,23 @@ import {
 import { isSettledGameParticipant } from "../../../../../../lib/participants.server";
 import { authorizeEventMutation, eventMutationDenied, hasEventPasswordAccess } from "../../../../../../lib/eventAuthz.server";
 import { resolveCompetitiveDataAccess } from "../../../../../../lib/eventReadAccess.server";
+import {
+  IDEMPOTENCY_HEADER,
+  getCachedResponse,
+  hashPayload,
+  hasConflictingEntry,
+  makeCacheKey,
+  startIdempotencySweep,
+  storeCachedResponse,
+} from "../../../../../../lib/idempotency";
+
+/** Fields that define a match-event payload for Idempotency-Key replay. */
+export const IDEMPOTENCY_FIELDS = [
+  "type", "team", "minute", "count", "ownGoal", "penalty",
+  "scorerEventPlayerId", "scorerName", "assistEventPlayerId", "assistName",
+] as const;
+
+startIdempotencySweep();
 
 const EVENT_TYPES: MatchEventType[] = ["goal", "assist"];
 const TEAMS: MatchEventTeam[] = ["one", "two", "unknown"];
@@ -119,6 +136,10 @@ export const POST: APIRoute = async ({ params, request }) => {
   const userId = session?.user?.id;
   if (!userId) return Response.json({ error: "Authentication required." }, { status: 401 });
 
+  const idemKey = request.headers.get(IDEMPOTENCY_HEADER);
+  const idemPath = `/api/events/${params.id ?? ""}/history/${params.historyId ?? ""}/match-events`;
+  const idemCacheKey = idemKey ? makeCacheKey(idemKey, idemPath, userId) : null;
+
   if (getScoringType(event.sport) === "tennis") {
     return Response.json(
       { error: "Match events are not supported for set-based sports." },
@@ -149,7 +170,21 @@ export const POST: APIRoute = async ({ params, request }) => {
     );
   }
 
-  const body = await request.json();
+  const body: Record<string, unknown> = await request.json();
+  const bodyHash = idemKey && idemCacheKey ? hashPayload(body, IDEMPOTENCY_FIELDS) : null;
+  if (idemCacheKey && bodyHash) {
+    const cached = getCachedResponse(idemCacheKey, bodyHash);
+    if (cached) {
+      return new Response(cached.body, {
+        status: cached.status,
+        headers: { "content-type": cached.contentType },
+      });
+    }
+    if (hasConflictingEntry(idemCacheKey, bodyHash)) {
+      return Response.json({ error: "Idempotency-Key reused with different payload" }, { status: 422 });
+    }
+  }
+
   const type = typeof body.type === "string" && (EVENT_TYPES as string[]).includes(body.type)
     ? (body.type as MatchEventType)
     : "goal";
@@ -215,7 +250,7 @@ export const POST: APIRoute = async ({ params, request }) => {
     { historyId: history.id, type, team: team ?? "unknown", scorerName: scorer.name },
   ).catch(() => {});
 
-  return Response.json({
+  const response = Response.json({
     ok: true,
     event: {
       id: created.id,
@@ -233,4 +268,10 @@ export const POST: APIRoute = async ({ params, request }) => {
     },
     score: derived ?? { teamOne: updated.scoreOne ?? 0, teamTwo: updated.scoreTwo ?? 0 },
   }, { status: 201 });
+
+  if (idemCacheKey && bodyHash) {
+    const text = await response.clone().text();
+    storeCachedResponse(idemCacheKey, bodyHash, response.status, text, "application/json");
+  }
+  return response;
 };
