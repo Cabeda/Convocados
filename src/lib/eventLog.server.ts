@@ -44,7 +44,11 @@ export type EventAction =
   | "rsvp_yes"
   | "rsvp_no"
   | "rsvp_maybe"
-  | "game_cancelled";
+  | "game_cancelled"
+  | "crew_migration_run"
+  | "crew_migration_rename_merge"
+  | "crew_migration_undo"
+  | "crew_migration_split";
 
 /**
  * Append an entry to the event activity log.
