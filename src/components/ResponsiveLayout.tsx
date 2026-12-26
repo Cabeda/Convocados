@@ -73,6 +73,20 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+/**
+ * Web Install API (Chromium 158+): `navigator.install()` lets our own UI offer
+ * installation without waiting for `beforeinstallprompt`'s engagement gates.
+ * The `<install>` element is browser-rendered UI, so we stick to our banner and
+ * feature-detect the method behind it.
+ */
+function getWebInstall(): (() => Promise<void>) | null {
+  if (typeof navigator === "undefined") return null;
+  const nav = navigator as Navigator & { install?: () => Promise<void> };
+  if (typeof nav.install !== "function") return null;
+  // Call as a method so Web IDL's brand check sees `navigator` as `this`.
+  return () => (nav.install as () => Promise<void>)();
+}
+
 function ElevationScroll({ children }: { children: React.ReactElement<{ elevation?: number }> }) {
   const trigger = useScrollTrigger({ disableHysteresis: true, threshold: 0 });
   // eslint-disable-next-line @eslint-react/no-clone-element -- MUI idiom for forwarding elevation prop
@@ -205,7 +219,7 @@ export function UpdateBanner() {
   );
 }
 
-function InstallBanner() {
+export function InstallBanner() {
   const { t } = useLocale();
   const theme = useTheme();
   const deferredPromptRef = useRef<BeforeInstallPromptEvent | null>(null);
@@ -237,7 +251,12 @@ function InstallBanner() {
       return;
     }
 
-    // Chrome/Edge/etc: listen for beforeinstallprompt
+    // Chromium 158+ with Web Install API: show our banner right away, without
+    // waiting for beforeinstallprompt's engagement criteria.
+    if (getWebInstall()) setShowBanner(true);
+
+    // Chrome/Edge/etc: listen for beforeinstallprompt (fallback where the Web
+    // Install API is unavailable, and backup prompt if its call is rejected)
     const handler = (e: Event) => {
       e.preventDefault();
       deferredPromptRef.current = e as BeforeInstallPromptEvent;
@@ -259,14 +278,45 @@ function InstallBanner() {
     };
   }, []);
 
-  const handleInstall = async () => {
-    if (!deferredPromptRef.current) return;
-    await deferredPromptRef.current.prompt();
-    const { outcome } = await deferredPromptRef.current.userChoice;
-    if (outcome === "accepted") {
-      setShowBanner(false);
+  const promptDeferred = async () => {
+    if (!deferredPromptRef.current) return false;
+    try {
+      await deferredPromptRef.current.prompt();
+      const { outcome } = await deferredPromptRef.current.userChoice;
+      if (outcome === "accepted") setShowBanner(false);
+      return true;
+    } finally {
+      deferredPromptRef.current = null;
     }
-    deferredPromptRef.current = null;
+  };
+
+  const handleInstall = async () => {
+    const webInstall = getWebInstall();
+    if (!webInstall) {
+      await promptDeferred();
+      return;
+    }
+    try {
+      await webInstall();
+      setShowBanner(false);
+    } catch (error) {
+      // AbortError means the visitor backed out of the install dialog: keep the
+      // banner for a retry, matching beforeinstallprompt's "dismissed" outcome.
+      // Other rejections (policy, manifest, already installed) mean this API
+      // cannot install this page: try a deferred beforeinstallprompt if the
+      // browser gave us one, otherwise retire the banner for the cooldown so
+      // the button is not a dead affordance.
+      if ((error as { name?: string } | null)?.name === "AbortError") return;
+      try {
+        if (!(await promptDeferred())) {
+          setShowBanner(false);
+          setDismissed();
+        }
+      } catch {
+        setShowBanner(false);
+        setDismissed();
+      }
+    }
   };
 
   const handleIosShare = async () => {
